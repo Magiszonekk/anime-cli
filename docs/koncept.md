@@ -4,7 +4,7 @@ Oglądanie anime z terminala: wyszukiwanie, odtwarzanie w mpv, powrót do przerw
 odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI korzystają
 z tego samego rdzenia.
 
-Stan: decyzje D1–D3 zatwierdzone 2026-12-26, trwa etap 1.
+Stan: decyzje D1–D3 zatwierdzone 2026-12-26, D4 i D5 to propozycje, trwa etap 1.
 
 ## Decyzje
 
@@ -35,6 +35,26 @@ ani-cli i curd są na GPL-3.0, więc nie kopiujemy ani nie tłumaczymy ich kodu.
 `providers/` powstają wyłącznie na podstawie odpowiedzi samej strony. Kto czytał obsługę
 źródła w tamtych projektach, nie pisze jej tutaj.
 
+### D4. Listy sezonowe z oficjalnego API MAL (propozycja)
+
+`anime season` pokazuje, co wychodzi w tym sezonie, a `anime season previous` i
+`anime season next` sezon poprzedni i następny. Wybór tytułu prowadzi do odtwarzania.
+
+API MAL ma gotową listę sezonu i nie wymaga do niej logowania, wystarczy Client ID. Zwraca
+te same ID, po których rozpoznajemy tytuły w historii.
+
+Odrzucone:
+
+- AniList: w próbie z 2026-12-26 działał bez klucza i podawał termin następnego odcinka,
+  ale regulamin zabrania używania jego API w innych listach i trackerach anime,
+- Jikan (nieoficjalne API MAL): w tej samej próbie nie dało się z nim połączyć.
+
+### D5. Każdy podaje własny Client ID (propozycja)
+
+Umowa API MAL zabrania udostępniania Client ID innym osobom, więc nie może on leżeć w
+publicznym repo ani w paczce. Program pyta o niego przy pierwszym użyciu i zapisuje go w
+katalogu konfiguracji użytkownika.
+
 ## Dane
 
 Historia leży lokalnie w SQLite.
@@ -58,9 +78,6 @@ Historia leży lokalnie w SQLite.
   `http://localhost:8765/callback`.
 - Tokeny leżą w katalogu danych użytkownika z prawami 600, nigdy w repo.
 
-Do rozstrzygnięcia przed etapem 2: czy paczka ma wbudowany Client ID, czy każdy podaje
-własny.
-
 ## Komendy
 
 | Komenda | Działanie | Etap |
@@ -72,6 +89,7 @@ własny.
 | `anime list unfinished` | niedokończone serie i odcinki | 2 |
 | `anime new` | nowe odcinki oglądanych serii | 2 |
 | `anime sync` | wymiana postępu z MAL | 2 |
+| `anime season` | sezon obecny, z `previous` poprzedni, z `next` następny | 2 |
 | `anime` | TUI | 3 |
 
 ## Etapy
@@ -81,9 +99,11 @@ własny.
    strumień sam ustępuje kolejnemu.
 2. **MAL i listy.**
 3. **TUI.**
-4. **Dodatki i paczka AUR.** Pomijanie openingów, pobieranie, sezonówki, rekomendacje.
+4. **Dodatki i paczka AUR.** Pomijanie openingów, pobieranie, rekomendacje.
 
 ## Dziennik decyzji
 
 - 2026-12-26: zatwierdzone D1 (własny moduł źródła), D2 (Python + Textual), D3 (MIT, kod
   pisany niezależnie).
+- 2026-12-26: właściciel chce list sezonowych, przeniesione z etapu 4 do 2. Ich źródło (D4)
+  i Client ID (D5) to propozycje do potwierdzenia.
