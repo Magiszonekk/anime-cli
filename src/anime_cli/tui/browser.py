@@ -24,6 +24,7 @@ class Row:
     lead: str = ""  # a short right-aligned column before the title, like an episode number
     cells: tuple[str, ...] = ()  # right-aligned columns after it, the last one matters most
     tone: Tone = Tone.NORMAL
+    keywords: tuple[str, ...] = ()  # the filter finds these too, like the original title
     value: Any = None  # what the row stands for, for the screen that made it
 
 
