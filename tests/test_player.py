@@ -262,7 +262,8 @@ def test_adds_separate_audio_and_readable_subtitles(stream, mpv, tmp_path, confi
     selected = {track["type"]: track.get("title") for track in tracks if track["selected"]}
     assert set(selected) == {"video", "audio", "sub"}
     assert selected["sub"] == titles[0]
-    assert [track["title"] for track in tracks if track["type"] == "sub"] == titles
+    loaded = [track["title"] for track in tracks if track["type"] == "sub"]
+    assert sorted(loaded) == sorted(titles)  # they load at the same time, so in any order
 
 
 @needs_mpv
