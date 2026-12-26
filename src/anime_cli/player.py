@@ -10,7 +10,7 @@ from collections.abc import Callable, Sequence
 from enum import Enum, auto
 from typing import Any, Self
 
-from anime_cli.models import Stream
+from anime_cli.models import Stream, Subtitle
 
 STALL_TIMEOUT = 20.0  # seconds without progress before the next stream is tried
 END_TOLERANCE = 15.0  # seconds, the announced length is not always exact
@@ -24,6 +24,7 @@ OPTIONS = (
     "--save-position-on-quit=no",
     "--ytdl=no",  # the URLs are direct, yt-dlp would only delay the error
     "--network-timeout=15",
+    "--cache-secs=30",  # some hosts refuse segments to a player that reads far ahead
     "--demuxer-lavf-o-append=seg_max_retry=3",  # by default ffmpeg skips a failed segment
     "--input-terminal=no",
     "--msg-level=all=error",
@@ -97,7 +98,8 @@ def _play_stream(
             raise _StreamFailed(position, "the server stopped responding") from None
         match message:
             case {"event": "file-loaded"}:
-                for index, subtitle in enumerate(stream.subtitles):
+                languages = mpv.command("get_property", "slang")
+                for index, subtitle in enumerate(_readable(stream.subtitles, languages)):
                     mpv.command_async(
                         "sub-add",
                         subtitle.url,
@@ -121,6 +123,22 @@ def _play_stream(
             case {"event": "end-file", **details}:
                 # A dropped connection is often reported as "eof", without an error.
                 raise _StreamFailed(position, details.get("file_error", "the stream broke off"))
+
+
+def _readable(subtitles: Sequence[Subtitle], languages: Sequence[str]) -> list[Subtitle]:
+    """Keep the languages from mpv's ``slang`` setting and English, in this order.
+
+    A stream can come with dozens of files, and mpv downloads every one it is given.
+    """
+    wanted = [language.casefold().split("-")[0] for language in (*languages, "en")]
+    return list(
+        dict.fromkeys(
+            subtitle
+            for language in wanted
+            for subtitle in subtitles
+            if (subtitle.language or "").casefold().split("-")[0] == language
+        )
+    )
 
 
 class _Closed(Exception):

@@ -66,7 +66,7 @@ def media(tmp_path_factory):
     for name, (inputs, length) in clips.items():
         command = ["ffmpeg", "-v", "error", *inputs, "-t", str(length), *hls, f"{name}.m3u8"]
         subprocess.run(command, cwd=path, check=True)
-    for language in ("english", "polish"):
+    for language in ("en", "fr", "pl"):
         (path / f"{language}.vtt").write_text("WEBVTT\n\n00:00.000 --> 00:20.000\nHello\n")
     return path
 
@@ -236,27 +236,33 @@ def test_retries_a_segment_instead_of_skipping_it(stream, server, fast):
 
 
 @needs_mpv
-def test_adds_separate_audio_and_subtitles(stream, mpv):
+@pytest.mark.parametrize(
+    ("config", "titles"),
+    [("", ["English"]), ("slang=pl\n", ["Polski", "English"]), ("slang=de\n", ["English"])],
+)
+def test_adds_separate_audio_and_readable_subtitles(stream, mpv, tmp_path, config, titles):
+    with (tmp_path / "mpv.conf").open("a") as file:
+        file.write(config)
     base = stream(name="").url
     tracks = []
 
     def on_progress(position, duration):
-        if position > 2:
+        if position > 2 and not tracks:
             tracks.extend(mpv("get_property", "track-list"))
             mpv("quit")
 
     subtitles = (
-        Subtitle(f"{base}english.vtt", "en", "English"),
-        Subtitle(f"{base}polish.vtt", "pl", "Polski"),
+        Subtitle(f"{base}en.vtt", "en", "English"),
+        Subtitle(f"{base}fr.vtt", "fr", "Français"),
+        Subtitle(f"{base}pl.vtt", "pl", "Polski"),
     )
     video = stream(name="video.m3u8", audio_url=f"{base}audio.m3u8", subtitles=subtitles)
     play([video], "Test", on_progress=on_progress)
 
-    selected = {(track["type"], track.get("title")) for track in tracks if track["selected"]}
-    assert {kind for kind, _ in selected} == {"video", "audio", "sub"}
-    assert ("sub", "English") in selected
-    languages = {track["title"]: track["lang"] for track in tracks if track["type"] == "sub"}
-    assert languages == {"English": "en", "Polski": "pl"}
+    selected = {track["type"]: track.get("title") for track in tracks if track["selected"]}
+    assert set(selected) == {"video", "audio", "sub"}
+    assert selected["sub"] == titles[0]
+    assert [track["title"] for track in tracks if track["type"] == "sub"] == titles
 
 
 @needs_mpv
