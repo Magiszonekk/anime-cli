@@ -24,21 +24,25 @@ def client_id_path() -> Path:
 
 def load_client_id() -> str | None:
     """Return the saved Client ID, None when there is none."""
-    raise NotImplementedError
+    path = client_id_path()
+    client_id = path.read_text().strip() if path.exists() else ""
+    return client_id or None
 
 
 def save_client_id(client_id: str) -> None:
     """Check a Client ID and save it. Raises ``InvalidClientId`` if MyAnimeList does not know it."""
-    raise NotImplementedError
+    client_id = client_id.strip()
+    if not (client_id.isascii() and client_id.isalnum()):  # nothing else may go into a header
+        raise InvalidClientId("A Client ID is made of letters and digits only.")
+    with MyAnimeList(client_id) as mal:
+        mal.check_client_id()
+    write_private(client_id_path(), client_id)
 
 
 def get_client_id() -> str:
     """Return the Client ID, after asking for it if there is none yet."""
-    path = client_id_path()
-    client_id = path.read_text().strip() if path.exists() else ""
-    if not client_id:
-        client_id = _ask_for_client_id()
-        write_private(path, client_id)
+    while not (client_id := load_client_id()):
+        _ask_for_client_id()
     return client_id
 
 
@@ -47,25 +51,17 @@ def connect() -> MyAnimeList:
     return MyAnimeList(get_client_id())
 
 
-def _ask_for_client_id() -> str:
+def _ask_for_client_id() -> None:
+    """Ask in the terminal until a Client ID has been saved."""
     print(INSTRUCTIONS)
     while True:
         try:
-            client_id = input("Client ID: ").strip()
+            save_client_id(input("Client ID: "))
+            return
         except EOFError:
             raise MalError("MyAnimeList cannot be used without a Client ID.") from None
-        if client_id.isascii() and client_id.isalnum() and _is_known(client_id):
-            return client_id
-        print("MyAnimeList does not know this Client ID.")
-
-
-def _is_known(client_id: str) -> bool:
-    with MyAnimeList(client_id) as mal:
-        try:
-            mal.check_client_id()
         except InvalidClientId:
-            return False
-    return True
+            print("MyAnimeList does not know this Client ID.")
 
 
 def write_private(path: Path, text: str) -> None:

@@ -5,17 +5,25 @@ import httpx
 import pytest
 
 from anime_cli import credentials
-from anime_cli.credentials import client_id_path, connect
-from anime_cli.mal import MalError, MyAnimeList
+from anime_cli.credentials import (
+    client_id_path,
+    connect,
+    load_client_id,
+    save_client_id,
+    write_private,
+)
+from anime_cli.mal import InvalidClientId, MalError, MyAnimeList
 
 GOOD = "0123456789abcdef" * 2
 
 
 @pytest.fixture(autouse=True)
 def mal(monkeypatch, tmp_path):
-    """Make MyAnimeList accept only one Client ID."""
+    """Make MyAnimeList accept only one Client ID. Returns the requests it gets."""
+    requests = []
 
     def answer(request):
+        requests.append(request)
         if request.headers["X-MAL-CLIENT-ID"] == GOOD:
             return httpx.Response(200, json={"data": [], "paging": {}})
         return httpx.Response(400, json={"message": "Invalid client id", "error": "bad_request"})
@@ -23,6 +31,7 @@ def mal(monkeypatch, tmp_path):
     fake = partial(MyAnimeList, transport=httpx.MockTransport(answer))
     monkeypatch.setattr(credentials, "MyAnimeList", fake)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    return requests
 
 
 @pytest.fixture
@@ -65,3 +74,53 @@ def test_nothing_is_saved_without_a_client_id(typed):
     with pytest.raises(MalError, match="without a Client ID"):
         connect()
     assert not client_id_path().exists()
+
+
+@pytest.mark.parametrize(
+    ("content", "client_id"), [(None, None), ("", None), (" \n", None), (f"{GOOD}\n", GOOD)]
+)
+def test_loading_the_client_id(content, client_id):
+    if content is not None:
+        write_private(client_id_path(), content)
+
+    assert load_client_id() == client_id
+
+
+def test_client_id_is_checked_before_it_is_saved(mal):
+    save_client_id(f"  {GOOD}\n")
+
+    assert [request.headers["X-MAL-CLIENT-ID"] for request in mal] == [GOOD]
+    assert load_client_id() == GOOD
+    assert stat.S_IMODE(client_id_path().stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("wrong", ["", "  ", "two words", "żółw", "abc\r\nHost: x", "abc-123"])
+def test_what_cannot_be_a_client_id_is_not_sent(mal, wrong):
+    with pytest.raises(InvalidClientId, match="letters and digits"):
+        save_client_id(wrong)
+
+    assert mal == []
+    assert load_client_id() is None
+
+
+def test_unknown_client_id_does_not_replace_the_saved_one():
+    save_client_id(GOOD)
+
+    with pytest.raises(InvalidClientId):
+        save_client_id("0" * 32)
+    assert load_client_id() == GOOD
+
+
+def test_client_id_that_cannot_be_checked_is_not_saved(monkeypatch, typed):
+    def answer(request):
+        raise httpx.ConnectError("no network")
+
+    offline = partial(MyAnimeList, transport=httpx.MockTransport(answer))
+    monkeypatch.setattr(credentials, "MyAnimeList", offline)
+    typed(GOOD)
+
+    for attempt in (partial(save_client_id, GOOD), connect):
+        with pytest.raises(MalError, match="Could not reach") as caught:
+            attempt()
+        assert caught.type is MalError
+    assert load_client_id() is None
