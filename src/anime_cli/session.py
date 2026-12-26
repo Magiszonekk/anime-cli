@@ -23,7 +23,8 @@ class Session:
     ) -> None:
         self.anime, self.episodes = _open(provider, anime, audio)
         if not self.episodes:
-            raise NotFound(f'No episode of "{printable(anime.title)}" is out yet.')
+            what = "English dub" if audio is Audio.DUB else "episodes"
+            raise NotFound(f'{provider.name} lists no {what} of "{printable(anime.title)}" yet.')
         self._provider = provider
         self._history = history
         self._audio = audio
@@ -113,7 +114,7 @@ def _open(provider: Provider, anime: Anime, audio: Audio) -> tuple[Anime, list[E
         except NotFound:
             found = _find_again(provider, anime)
             if found is None or found.provider_id == anime.provider_id:
-                raise  # the id is not the problem, for example there is no dub
+                raise  # the id is not the problem
     else:
         found = _find_again(provider, anime)
         if found is None:

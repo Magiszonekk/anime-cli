@@ -42,6 +42,8 @@ class Provider(ABC):
     def episodes(self, anime: Anime, audio: Audio = Audio.SUB) -> list[Episode]:
         """Return the episodes that can be watched now, sorted by number.
 
+        The list is empty when nothing is out yet or there is no such audio version.
+
         ``anime`` may come from the local history instead of a fresh search, so only
         ``provider_id`` and ``title`` can be relied on. Raises ``NotFound`` when the site
         no longer knows ``provider_id``.

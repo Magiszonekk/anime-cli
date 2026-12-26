@@ -44,7 +44,7 @@ class FakeSite(Provider):
         if anime.provider_id not in [known.provider_id for known in self.titles]:
             raise NotFound("The site does not know this title.")
         if audio is Audio.DUB and not self.has_dub:
-            raise NotFound("There is no dub.")
+            return []
         return [Episode(number) for number in self.numbers]
 
     def streams(self, anime, episode, audio=Audio.SUB):
@@ -217,7 +217,7 @@ def test_missing_dub_is_reported(site, capsys):
     site.has_dub = False
 
     assert main(["search", "frieren", "--dub"]) == 1
-    assert capsys.readouterr().err == "anime: There is no dub.\n"
+    assert capsys.readouterr().err == 'anime: fake lists no English dub of "Frieren" yet.\n'
 
 
 @pytest.mark.parametrize(
@@ -332,7 +332,7 @@ def test_title_without_episodes(site, capsys):
     site.numbers = []
 
     assert main(["search", "frieren"]) == 1
-    assert 'No episode of "Frieren" is out yet' in capsys.readouterr().err
+    assert 'fake lists no episodes of "Frieren" yet' in capsys.readouterr().err
 
 
 def test_site_errors_are_one_line(site, capsys):
