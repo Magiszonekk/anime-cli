@@ -1,0 +1,132 @@
+"""Watching one title: which episode is next, playing it and saving the progress."""
+
+import time
+from collections.abc import Callable, Sequence
+
+from anime_cli import player
+from anime_cli.history import History, Progress
+from anime_cli.models import Anime, Audio, Episode, Stream
+from anime_cli.providers import NotFound, Provider
+from anime_cli.text import printable
+
+SAVE_INTERVAL = 5.0  # seconds between saves, the most that a crash can cost
+
+
+class Session:
+    def __init__(
+        self,
+        provider: Provider,
+        history: History,
+        anime: Anime,
+        audio: Audio = Audio.SUB,
+        max_height: int | None = None,
+    ) -> None:
+        self.anime, self.episodes = _open(provider, anime, audio)
+        if not self.episodes:
+            raise NotFound(f'No episode of "{printable(anime.title)}" is out yet.')
+        self._provider = provider
+        self._history = history
+        self._audio = audio
+        self._max_height = max_height
+
+    def describe(self, episode: Episode) -> str:
+        title = printable(self.anime.title)
+        return title if self.anime.episode_count == 1 else f"{title}, episode {episode.label}"
+
+    def progress(self) -> dict[float, Progress]:
+        return self._history.progress(self.anime)
+
+    def episode(self, number: float) -> Episode:
+        for episode in self.episodes:
+            if episode.number == number:
+                return episode
+        first, last = self.episodes[0].label, self.episodes[-1].label
+        raise NotFound(f"Episode {number:g} is not available, the site has {first} to {last}.")
+
+    def after(self, number: float) -> Episode | None:
+        return next((episode for episode in self.episodes if episode.number > number), None)
+
+    def up_next(self) -> Episode | None:
+        """Return the interrupted episode or the one after the last finished, if it is out."""
+        last = max(self.progress().values(), key=lambda item: item.updated_at, default=None)
+        if last is None:
+            return self.episodes[0]
+        if not last.finished:
+            for episode in self.episodes:
+                if episode.number == last.episode:
+                    return episode
+        return self.after(last.episode)
+
+    def play(
+        self, episode: Episode, on_stream: Callable[[Stream], None] = lambda stream: None
+    ) -> Progress | None:
+        """Play an episode from where it was left and return its progress afterwards.
+
+        Returns None when it was closed too early to be remembered.
+        """
+        streams = self._provider.streams(self.anime, episode, self._audio)
+        before = self.progress().get(episode.number)
+        start = before.position if before and not before.finished else 0.0
+        position: float | None = None  # stays None until something is on the screen
+        duration: float | None = None
+        saved_at = time.monotonic()
+
+        def save() -> None:
+            nonlocal saved_at
+            if position is not None:
+                self._history.record(self.anime, episode.number, position, duration, self._audio)
+            saved_at = time.monotonic()
+
+        def on_progress(new_position: float, new_duration: float | None) -> None:
+            nonlocal position, duration
+            position, duration = new_position, new_duration
+            if time.monotonic() - saved_at >= SAVE_INTERVAL:
+                save()
+
+        try:
+            ending = player.play(
+                _prefer(streams, self._max_height),
+                self.describe(episode),
+                start=start,
+                on_progress=on_progress,
+                on_stream=on_stream,
+            )
+            if ending is player.Ending.FINISHED:
+                duration = position  # the announced length can be missing or a little off
+        finally:
+            save()
+        return self.progress().get(episode.number)
+
+
+def _prefer(streams: Sequence[Stream], max_height: int | None) -> Sequence[Stream]:
+    """Put streams above the wanted quality last, starting with the closest one."""
+    if max_height is None:
+        return streams
+    return sorted(streams, key=lambda stream: max((stream.height or 0) - max_height, 0))
+
+
+def _open(provider: Provider, anime: Anime, audio: Audio) -> tuple[Anime, list[Episode]]:
+    """Return the episodes, looking the title up again when its id has changed."""
+    if anime.provider == provider.name:
+        try:
+            return anime, provider.episodes(anime, audio)
+        except NotFound:
+            found = _find_again(provider, anime)
+            if found is None or found.provider_id == anime.provider_id:
+                raise  # the id is not the problem, for example there is no dub
+    else:
+        found = _find_again(provider, anime)
+        if found is None:
+            raise NotFound(f'"{printable(anime.title)}" is not available on {provider.name}.')
+    return found, provider.episodes(found, audio)
+
+
+def _find_again(provider: Provider, anime: Anime) -> Anime | None:
+    for candidate in provider.search(anime.title):
+        if anime.mal_id is not None and candidate.mal_id is not None:
+            same = candidate.mal_id == anime.mal_id
+        else:
+            same = anime.anilist_id is not None and candidate.anilist_id == anime.anilist_id
+        if same:
+            return candidate
+    return None

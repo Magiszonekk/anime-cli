@@ -17,6 +17,9 @@ dependencies = [
     "platformdirs>=4",
 ]
 
+[project.scripts]
+anime = "anime_cli.cli:main"
+
 [dependency-groups]
 dev = [
     "pytest>=8",
@@ -40,3 +43,4 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+allowed-confusables = ["’"]  # common in titles

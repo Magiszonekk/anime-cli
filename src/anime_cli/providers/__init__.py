@@ -14,4 +14,11 @@ __all__ = [
     "ProviderChanged",
     "ProviderError",
     "ProviderUnavailable",
+    "default_provider",
 ]
+
+
+def default_provider() -> Provider:
+    from anime_cli.providers.miruro import Miruro  # slow to import, not every command needs it
+
+    return Miruro()
