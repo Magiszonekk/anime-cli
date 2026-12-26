@@ -4,7 +4,8 @@ Oglądanie anime z terminala: wyszukiwanie, odtwarzanie w mpv, powrót do przerw
 odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI korzystają
 z tego samego rdzenia.
 
-Stan: decyzje D1–D3 zatwierdzone 2026-12-26, D4 i D5 to propozycje, trwa etap 1.
+Stan: decyzje D1–D3 zatwierdzone 2026-12-26, D4 i D5 to propozycje. Etap 1 gotowy, etap 2
+czeka na potwierdzenie D4 i D5.
 
 ## Decyzje
 
@@ -100,6 +101,34 @@ Historia leży lokalnie w SQLite.
 2. **MAL i listy.**
 3. **TUI.**
 4. **Dodatki i paczka AUR.** Pomijanie openingów, pobieranie, rekomendacje.
+
+## Stan implementacji
+
+### Etap 1 (2026-12-26)
+
+Sprawdzone na prawdziwej stronie, w kontenerze z Archem (mpv 0.42, FFmpeg 9.1):
+
+- obraz rusza około 1,6 s po wyborze odcinka,
+- odcinek przerwany w 10:04 wraca w to samo miejsce, a po jego końcu rusza następny,
+- grają wszystkie rodzaje strumieni, które strona dała dla „Frieren”, także z osobną ścieżką
+  dźwięku i z dubbingiem,
+- polskie napisy włączają się po ustawieniu `slang=pl,en` („Delicious in Dungeon”).
+
+Przejście na następny strumień sprawdzone tylko na lokalnym serwerze, który udaje awarie:
+błąd 404, brak odpowiedzi i urwanie w trakcie.
+
+Niesprawdzone: cały odcinek obejrzany bez przerw, obraz i dźwięk na zwykłym pulpicie,
+systemy inne niż Arch.
+
+Znane ograniczenia:
+
+- Polskie napisy ma tylko część tytułów.
+- Niektóre tytuły nie mają jednoznacznego ID z MAL (np. „JoJo: Stone Ocean Part 2”). Ich
+  postęp zapisuje się lokalnie po ID z AniList, a synchronizacja z MAL musi to obsłużyć.
+- Gdy strona nie podaje, ile odcinków ma dubbing, `--dub` uznaje, że go nie ma, choć czasem
+  jest („Detective Conan”).
+- Moduł czyta dane, które strona wysyła przeglądarce. Jeśli strona zacznie je blokować dla
+  innych programów, źródło przestanie działać.
 
 ## Dziennik decyzji
 
