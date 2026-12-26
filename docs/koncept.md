@@ -4,7 +4,8 @@ Oglądanie anime z terminala: wyszukiwanie, odtwarzanie w mpv, powrót do przerw
 odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI korzystają
 z tego samego rdzenia.
 
-Stan: decyzje D1–D5 zatwierdzone 2026-12-26. Etap 1 gotowy, następny jest etap 2.
+Stan: decyzje D1–D5 zatwierdzone 2026-12-26. Etapy 1 i 2 gotowe, logowanie czeka na próbę na
+koncie właściciela. Następny jest etap 3.
 
 ## Decyzje
 
@@ -75,12 +76,21 @@ Historia leży lokalnie w SQLite.
 
 ## Synchronizacja z MAL (etap 2)
 
-- Po obejrzeniu odcinka wysyłamy jego numer.
-- Bez internetu aktualizacja czeka w kolejce i idzie przy następnym uruchomieniu.
-- Licznik w MAL nigdy sam się nie cofa, także przy ponownym oglądaniu.
+- Po obejrzeniu odcinka wysyłamy jego numer. Zmieniamy tylko licznik i status: „watching”, a
+  po ostatnim odcinku „completed”.
+- Bez internetu aktualizacja czeka w bazie historii i idzie przy następnym uruchomieniu.
+- Licznik w MAL nigdy sam się nie cofa, także przy ponownym oglądaniu. Ponownego oglądania nie
+  włączamy sami, a gdy użytkownik włączy je w MAL, przesuwamy tylko licznik.
+- Działa to też w drugą stronę: gdy lista w MAL jest dalej i zmieniła się później niż historia,
+  `anime continue` idzie od niej.
+- Kłopoty z MAL nie przerywają oglądania, program tylko o nich mówi.
 - Logowanie: OAuth 2.0 z PKCE (MAL obsługuje tylko metodę `plain`), powrót na
-  `http://localhost:8765/callback`.
-- Tokeny leżą w katalogu danych użytkownika z prawami 600, nigdy w repo.
+  `http://localhost:8765/callback`. Gdy przeglądarka jest na innym komputerze, adres powrotu
+  można wkleić w terminalu.
+- Tokeny leżą w katalogu danych użytkownika z prawami 600, nigdy w repo. Odświeżamy je raz na
+  dobę używania, więc logowanie wygasa dopiero po miesiącu przerwy.
+- `anime new` sprawdza w źródle wideo serie ze statusem „watching”, które są emitowane albo
+  skończyły się w ostatnich 30 dniach. MAL nie podaje, ile odcinków już wyszło.
 
 ## Komendy
 
@@ -89,10 +99,10 @@ Historia leży lokalnie w SQLite.
 | `anime search <tytuł>` | znajdź, wybierz odcinek, oglądaj | 1 |
 | `anime continue` | wróć do przerwanego odcinka albo włącz następny | 1 |
 | `anime history` | ostatnio oglądane | 1 |
-| `anime login` | połącz konto MAL | 2 |
-| `anime list unfinished` | niedokończone serie i odcinki | 2 |
+| `anime login`, `anime logout` | połącz i odłącz konto MAL | 2 |
+| `anime list` | niedokończone, a z `planned`, `completed` albo `dropped` inna lista z MAL | 2 |
 | `anime new` | nowe odcinki oglądanych serii | 2 |
-| `anime sync` | wymiana postępu z MAL | 2 |
+| `anime sync` | wyślij do MAL zaległy postęp | 2 |
 | `anime season` | sezon obecny, z `previous` poprzedni, z `next` następny | 2 |
 | `anime` | TUI | 3 |
 
@@ -127,11 +137,24 @@ Znane ograniczenia:
 
 - Polskie napisy ma tylko część tytułów.
 - Niektóre tytuły nie mają jednoznacznego ID z MAL (np. „JoJo: Stone Ocean Part 2”). Ich
-  postęp zapisuje się lokalnie po ID z AniList, a synchronizacja z MAL musi to obsłużyć.
+  postęp zostaje tylko lokalnie, a `anime sync` mówi, których to dotyczy.
 - Gdy strona nie podaje, ile odcinków ma dubbing, `--dub` uznaje, że go nie ma, choć czasem
   jest („Detective Conan”).
 - Moduł czyta dane, które strona wysyła przeglądarce. Jeśli strona zacznie je blokować dla
   innych programów, źródło przestanie działać.
+
+### Etap 2 (2026-12-26)
+
+Sprawdzone na czystym Archu, po instalacji według README:
+
+- na prawdziwym MAL: listy trzech sezonów, odtworzenie tytułu z takiej listy i odrzucenie złego
+  Client ID,
+- na podstawionym koncie MAL, z prawdziwym źródłem wideo: logowanie, wysyłanie postępu, kolejka
+  przy niedziałającym MAL, `anime new`, `anime list` i `anime continue` po odcinkach obejrzanych
+  gdzie indziej.
+
+Niesprawdzone: logowanie prawdziwym kontem i zapis na prawdziwej liście. Do tego potrzebne jest
+konto właściciela.
 
 ## Dziennik decyzji
 
