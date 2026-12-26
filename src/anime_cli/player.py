@@ -180,10 +180,11 @@ class _Mpv:
         return self
 
     def __exit__(self, *exc_info: object) -> None:
-        # mpv quits when the connection is closed.
+        # mpv quits when the connection is closed. The window goes at once, but the process can
+        # linger for seconds, and by now it has nothing left to save.
         self._socket.close()
         try:
-            self._process.wait(timeout=5)
+            self._process.wait(timeout=1)
         except subprocess.TimeoutExpired:
             self._process.kill()
             self._process.wait()
