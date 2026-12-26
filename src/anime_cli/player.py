@@ -17,7 +17,7 @@ END_TOLERANCE = 15.0  # seconds, the announced length is not always exact
 
 OPTIONS = (
     "--idle=yes",  # keeps the window open while the next stream is being tried
-    "--force-window=yes",
+    "--force-window=immediate",  # shows that something is happening while a stream opens
     "--script-opts-append=osc-idlescreen=no",
     "--keep-open=no",  # the end of the file has to be reported
     "--resume-playback=no",  # positions are kept in our own history
