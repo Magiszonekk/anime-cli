@@ -38,14 +38,56 @@ def is_logged_in() -> bool:
     return token_path().exists()
 
 
-def open_account() -> MyAnimeList:
-    """Open MyAnimeList as the user who is logged in."""
+def open_account(client_id: str | None = None) -> MyAnimeList:
+    """Open MyAnimeList as the user who is logged in.
+
+    Without a Client ID it uses the saved one, and asks for it in the terminal if there is none.
+    """
     try:
         token = _Token(**json.loads(token_path().read_text()))
     except (FileNotFoundError, ValueError, TypeError):
         raise LoginRequired("This needs your MyAnimeList account. Log in: anime login") from None
-    client_id = get_client_id()
+    client_id = client_id or get_client_id()
     return MyAnimeList(client_id, Login(client_id, token))
+
+
+class LoginAttempt:
+    """One attempt to connect the user's account, for any kind of interface.
+
+    Show ``url`` to the user and call wait(). Other threads may call the other methods meanwhile.
+    """
+
+    url: str  # the page on which the user allows access
+
+    def __init__(self, client_id: str) -> None:
+        """Get ready for the answer. Checks the Client ID, so it blocks and can raise MalError."""
+        raise NotImplementedError
+
+    def open_browser(self) -> bool:
+        """Open the page in a browser on this computer. Returns False if there is none.
+
+        The browser must not touch the terminal, a full-screen interface may be using it.
+        """
+        raise NotImplementedError
+
+    def paste(self, address: str) -> bool:
+        """Take the address the browser ended up at. Returns False if it is not an answer to us.
+
+        For a browser on another computer, where localhost leads nowhere.
+        """
+        raise NotImplementedError
+
+    def wait(self) -> bool:
+        """Block until the user has answered, and save the login.
+
+        Returns False if the attempt was closed. Raises MalError if the user refused or if
+        MyAnimeList did not accept the login.
+        """
+        raise NotImplementedError
+
+    def close(self) -> None:
+        """Give up. A wait() in another thread returns at once."""
+        raise NotImplementedError
 
 
 def log_in() -> None:

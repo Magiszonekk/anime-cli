@@ -5,7 +5,7 @@ odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI 
 z tego samego rdzenia.
 
 Stan: decyzje D1–D5 zatwierdzone 2026-12-26. Etapy 1 i 2 gotowe, logowanie czeka na próbę na
-koncie właściciela. Następny jest etap 3.
+koncie właściciela. Trwa etap 3.
 
 ## Decyzje
 
@@ -112,7 +112,7 @@ Historia leży lokalnie w SQLite.
    odtworzyć odcinek w mpv, przerwać go i wrócić w to samo miejsce, a niedziałający
    strumień sam ustępuje kolejnemu.
 2. **MAL i listy.**
-3. **TUI.**
+3. **TUI.** Projekt ekranów: [tui.md](tui.md).
 4. **Dodatki i paczka AUR.** Pomijanie openingów, pobieranie, rekomendacje.
 
 ## Stan implementacji
@@ -163,3 +163,5 @@ konto właściciela.
 - 2026-12-26: właściciel chce list sezonowych, przeniesione z etapu 4 do 2.
 - 2026-12-26: zatwierdzone D5 (każdy podaje własny Client ID), a razem z nim D4 (listy
   sezonowe z API MAL).
+- 2026-12-26: start etapu 3. Układ TUI w `tui.md` to propozycja, do oceny na działającej
+  wersji.

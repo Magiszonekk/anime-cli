@@ -1,0 +1,114 @@
+# TUI: projekt
+
+Stan: propozycja z 2026-12-26, do oceny na działającej wersji.
+
+`anime` bez komendy otwiera pełnoekranowy interfejs. Robi to samo co komendy i korzysta z tego
+samego rdzenia. Dochodzą: opis tytułu obok listy, przełączanie list jednym klawiszem i
+przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak jak w komendach.
+
+## Ekran główny
+
+```
+ Unfinished   New   Season   Lists   Search                                   tester
+ ━━━━━━━━━━──────────────────────────────────────────────────────────────────────────
+   Frieren: Beyond Journey's End        12 of 28     12:34 │ One Piece
+ ▌ One Piece                                1178   watched │ TV, 1999, score 8.72
+   Steel Ball Run                              1   watched │ Action, Adventure, Fantasy
+                                                           │
+                                                           │ Barely surviving in a barrel
+                                                           │ after passing through a...
+ ▶ Frieren, episode 12   12:34 / 24:00   ━━━━━━━━━━━╸───────────
+ enter Open   p Play   / Filter   r Refresh   a Account   ? Keys
+```
+
+| Zakładka | Zawartość | Wymaga |
+| --- | --- | --- |
+| Unfinished | niedokończone serie i odcinki, z historii i z listy w MAL | niczego |
+| New | nowe odcinki oglądanych serii | konta MAL |
+| Season | sezon, na start obecny | Client ID |
+| Lists | Planned, Completed i Dropped | konta MAL |
+| Search | wyszukiwarka źródła wideo | niczego |
+
+- Program startuje na „Unfinished”. Najpierw widać lokalną historię, po chwili dochodzi lista z
+  MAL.
+- `enter` otwiera ekran tytułu, a `p` od razu włącza następny odcinek.
+- Tytuł przed premierą ma na liście datę premiery. Też można go otworzyć, żeby przeczytać opis.
+
+## Ekran tytułu
+
+```
+ Frieren: Beyond Journey's End                                    watching, 5 of 28
+ TV, 2023, 28 ep., score 9.27
+ ───────────────────────────────────────────────────────────────────────────────────
+    1  The Journey's End                       watched │ Adventure, Drama, Fantasy
+    2  It Didn't Have to Be Magic...           watched │
+ ▌  3  Killing Magic                             12:34 │ During their decade-long quest
+    4  The Land Where Souls Rest                       │ to defeat the Demon King, the
+    5  Phantoms of the Dead                            │ members of the hero's party...
+ enter Play   / Filter   d Dub   r Refresh   esc Back
+```
+
+- Kursor stoi na odcinku, który włączyłoby `anime continue`.
+- Po obejrzeniu odcinka kursor przechodzi na następny, a `enter` go włącza.
+- `d` przełącza między japońskim dźwiękiem z napisami a angielskim dubbingiem.
+
+## Odtwarzanie
+
+- mpv ma swoje okno, a na dole każdego ekranu jest pasek z postępem.
+- Naraz gra jeden odcinek. Włączenie innego zamyka poprzedni i zapisuje jego pozycję.
+- `x` zamyka odtwarzacz. Wyjście z programu też go zamyka i zapisuje pozycję.
+
+## Konto MAL
+
+Okno pod `a` prowadzi przez Client ID i logowanie, a zalogowanemu pozwala się wylogować. Po
+zalogowaniu listy odświeżają się same.
+
+## Klawisze
+
+| Klawisz | Działanie |
+| --- | --- |
+| `1`–`5`, `tab`, `shift+tab` | zmień zakładkę |
+| `←`, `→` | poprzedni i następny sezon albo lista |
+| strzałki, `j`, `k`, `pgup`, `pgdn`, `home`, `end` | ruch po liście |
+| `enter` | otwórz tytuł, włącz odcinek |
+| `p` | włącz następny odcinek zaznaczonego tytułu |
+| `/` | filtruj listę, `esc` kończy filtrowanie |
+| `d` | napisy albo dubbing |
+| `r` | odśwież |
+| `x` | zamknij odtwarzacz |
+| `a` | konto MAL |
+| `?` | pokaż wszystkie klawisze |
+| `ctrl+p` | paleta: motyw i jakość |
+| `esc` | wróć |
+| `q` | wyjdź |
+
+## Zasady
+
+- Sieć i odtwarzacz nigdy nie działają w wątku interfejsu. Wyjście z programu nie czeka na sieć.
+- To, co już wiemy, widać od razu. Świeższe dane podmieniają listę, a kursor zostaje na tym
+  samym tytule.
+- Brak internetu, konta albo Client ID to zwykły stan listy. W jej miejscu jest zdanie, czego
+  brakuje i który klawisz to załatwia.
+- Teksty ze stron wyświetlamy dosłownie, nigdy jako znaczniki Textuala. „[Oshi no Ko]” to
+  prawdziwy tytuł.
+- Stan tytułu i odcinka mówi słowo albo liczba, kolor tylko pomaga.
+- Kolory pochodzą tylko z motywu, więc działa każdy motyw Textuala, także `ansi-dark`, który
+  bierze kolory terminala. Domyślny jest `nord`. Wybrany motyw i jakość są zapamiętywane.
+- Programu da się używać od 80×24 znaków. Panel z opisem pojawia się od 110 kolumn.
+- Opis z MAL pokazujemy bez zmian, bo umowa API zabrania jego edycji.
+
+## Moduły
+
+Wszystkie leżą w `src/anime_cli/tui/`.
+
+| Moduł | Zadanie |
+| --- | --- |
+| `app.py` | aplikacja: motyw, ustawienia, wspólne klawisze, wyjście |
+| `background.py` | praca poza wątkiem interfejsu |
+| `backend.py` | wszystko, czego ekrany potrzebują od rdzenia, bez niczego o Textualu |
+| `browser.py` | lista z filtrem, szybka także przy ponad tysiącu odcinków |
+| `playback.py` | odtwarzanie w tle i pasek z postępem |
+| `settings.py` | zapamiętany motyw i jakość |
+| `home.py`, `title.py`, `account.py` | ekrany |
+
+Opisy tytułów wspólne z komendami leżą w `src/anime_cli/describe.py`.

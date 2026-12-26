@@ -22,6 +22,16 @@ def client_id_path() -> Path:
     return user_config_path("anime-cli", appauthor=False) / "mal-client-id"
 
 
+def load_client_id() -> str | None:
+    """Return the saved Client ID, None when there is none."""
+    raise NotImplementedError
+
+
+def save_client_id(client_id: str) -> None:
+    """Check a Client ID and save it. Raises ``InvalidClientId`` if MyAnimeList does not know it."""
+    raise NotImplementedError
+
+
 def get_client_id() -> str:
     """Return the Client ID, after asking for it if there is none yet."""
     path = client_id_path()

@@ -75,6 +75,16 @@ class MalTitle:
     listed: ListStatus | None = None  # only known in the user's own list
 
 
+@dataclass(frozen=True, slots=True)
+class Details:
+    """What there is to read about a title."""
+
+    title: MalTitle  # never with ``listed``, the user's own list has that
+    synopsis: str | None  # to be shown unchanged, the API agreement forbids editing it
+    genres: tuple[str, ...]
+    studios: tuple[str, ...]
+
+
 def season_at(day: date, offset: int = 0) -> tuple[int, str]:
     """Return the season that ``day`` is in, or the one ``offset`` seasons later."""
     year, index = divmod(day.year * 4 + (day.month - 1) // 3 + offset, 4)
@@ -148,6 +158,10 @@ class MyAnimeList:
         node = self._request("GET", f"anime/{mal_id}", params={"fields": fields})
         listed = node.get("my_list_status")
         return _list_status(listed) if listed else None, node["num_episodes"] or None
+
+    def details(self, mal_id: int) -> Details:
+        """Return the description of a title."""
+        raise NotImplementedError
 
     def update(self, mal_id: int, changes: Mapping[str, str | int]) -> ListStatus:
         """Change a title on the user's list, or add it. Returns its status afterwards."""
