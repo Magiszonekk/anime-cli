@@ -4,8 +4,7 @@ Oglądanie anime z terminala: wyszukiwanie, odtwarzanie w mpv, powrót do przerw
 odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI korzystają
 z tego samego rdzenia.
 
-Stan: decyzje D1–D3 zatwierdzone 2026-12-26, D4 i D5 to propozycje. Etap 1 gotowy, etap 2
-czeka na potwierdzenie D4 i D5.
+Stan: decyzje D1–D5 zatwierdzone 2026-12-26. Etap 1 gotowy, następny jest etap 2.
 
 ## Decyzje
 
@@ -36,7 +35,7 @@ ani-cli i curd są na GPL-3.0, więc nie kopiujemy ani nie tłumaczymy ich kodu.
 `providers/` powstają wyłącznie na podstawie odpowiedzi samej strony. Kto czytał obsługę
 źródła w tamtych projektach, nie pisze jej tutaj.
 
-### D4. Listy sezonowe z oficjalnego API MAL (propozycja)
+### D4. Listy sezonowe z oficjalnego API MAL
 
 `anime season` pokazuje, co wychodzi w tym sezonie, a `anime season previous` i
 `anime season next` sezon poprzedni i następny. Wybór tytułu prowadzi do odtwarzania.
@@ -50,7 +49,7 @@ Odrzucone:
   ale regulamin zabrania używania jego API w innych listach i trackerach anime,
 - Jikan (nieoficjalne API MAL): w tej samej próbie nie dało się z nim połączyć.
 
-### D5. Każdy podaje własny Client ID (propozycja)
+### D5. Każdy podaje własny Client ID
 
 Umowa API MAL zabrania udostępniania Client ID innym osobom, więc nie może on leżeć w
 publicznym repo ani w paczce. Program pyta o niego przy pierwszym użyciu i zapisuje go w
@@ -134,5 +133,6 @@ Znane ograniczenia:
 
 - 2026-12-26: zatwierdzone D1 (własny moduł źródła), D2 (Python + Textual), D3 (MIT, kod
   pisany niezależnie).
-- 2026-12-26: właściciel chce list sezonowych, przeniesione z etapu 4 do 2. Ich źródło (D4)
-  i Client ID (D5) to propozycje do potwierdzenia.
+- 2026-12-26: właściciel chce list sezonowych, przeniesione z etapu 4 do 2.
+- 2026-12-26: zatwierdzone D5 (każdy podaje własny Client ID), a razem z nim D4 (listy
+  sezonowe z API MAL).
