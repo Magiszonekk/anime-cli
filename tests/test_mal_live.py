@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from anime_cli.mal import Airing, InvalidClientId, MyAnimeList, season_at
+from anime_cli.mal import Airing, InvalidClientId, MyAnimeList, Rejected, season_at
 from anime_cli.models import Audio
 from anime_cli.providers.miruro import Miruro
 from anime_cli.session import open_title
@@ -42,6 +42,22 @@ def test_popular_titles_are_found_on_the_video_site(mal):
             found, episodes = open_title(site, anime, Audio.SUB)
             assert found.mal_id == anime.mal_id
             assert episodes
+
+
+def test_details_of_a_title(mal):
+    details = mal.details(52991)  # Frieren, finished long ago, so this stays as it is
+
+    assert details.title.anime.mal_id == 52991
+    assert (details.title.airing, details.title.start_season) == (Airing.FINISHED, (2023, "fall"))
+    assert details.title.listed is None
+    assert "Frieren" in details.synopsis
+    assert "Fantasy" in details.genres
+    assert details.studios == ("Madhouse",)
+
+
+def test_details_of_an_unknown_title(mal):
+    with pytest.raises(Rejected, match="HTTP 404"):
+        mal.details(999_999_999)
 
 
 def test_unknown_client_id_is_recognised():

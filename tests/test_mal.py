@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from anime_cli.mal import (
+    TITLE_FIELDS,
     Airing,
     InvalidClientId,
     ListState,
@@ -205,6 +206,49 @@ def test_update_sends_only_the_changes():
     form = parse_qs(request.content.decode())
     assert form == {"status": ["watching"], "num_watched_episodes": ["6"]}
     assert status.watched == 6
+
+
+def test_details_describe_a_title():
+    synopsis = "A mage outlives her party.\n\nThen she sets out again.\n\n[Written by MAL Rewrite]"
+    node = item(
+        52991,
+        "Sousou no Frieren",
+        status="finished_airing",
+        mean=9.27,
+        synopsis=synopsis,
+        genres=[{"id": 2, "name": "Adventure"}, {"id": 8, "name": "Drama"}],
+        studios=[{"id": 11, "name": "Madhouse"}],
+    )["node"]
+    mal, requests = open_mal(httpx.Response(200, json=node))
+
+    details = mal.details(52991)
+
+    [request] = requests
+    assert request.url.path == "/v2/anime/52991"
+    fields = request.url.params["fields"].split(",")
+    assert {*TITLE_FIELDS.split(","), "synopsis", "genres", "studios"} == set(fields)
+    assert request.headers["X-MAL-CLIENT-ID"] == CLIENT_ID
+    assert (details.title.anime.mal_id, details.title.airing) == (52991, Airing.FINISHED)
+    assert (details.title.score, details.title.listed) == (9.27, None)
+    assert details.synopsis == synopsis
+    assert details.genres == ("Adventure", "Drama")
+    assert details.studios == ("Madhouse",)
+
+
+@pytest.mark.parametrize("fields", [{}, {"synopsis": "", "genres": [], "studios": []}])
+def test_title_without_a_description(fields):
+    mal, _ = open_mal(httpx.Response(200, json=item(1, "Obscure", **fields)["node"]))
+
+    details = mal.details(1)
+
+    assert (details.synopsis, details.genres, details.studios) == (None, (), ())
+
+
+def test_details_of_an_unknown_title_are_rejected():
+    mal, _ = open_mal(httpx.Response(404, json={"message": "", "error": "not_found"}))
+
+    with pytest.raises(Rejected, match="HTTP 404"):
+        mal.details(1)
 
 
 @pytest.mark.parametrize(

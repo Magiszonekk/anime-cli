@@ -161,7 +161,14 @@ class MyAnimeList:
 
     def details(self, mal_id: int) -> Details:
         """Return the description of a title."""
-        raise NotImplementedError
+        fields = f"{TITLE_FIELDS},synopsis,genres,studios"
+        node = self._request("GET", f"anime/{mal_id}", params={"fields": fields})
+        return Details(
+            title=_title(node),
+            synopsis=node.get("synopsis") or None,
+            genres=_names(node.get("genres")),
+            studios=_names(node.get("studios")),
+        )
 
     def update(self, mal_id: int, changes: Mapping[str, str | int]) -> ListStatus:
         """Change a title on the user's list, or add it. Returns its status afterwards."""
@@ -206,6 +213,10 @@ def _title(node: dict[str, Any], listed: dict[str, Any] | None = None) -> MalTit
         score=node.get("mean"),
         listed=_list_status(listed) if listed else None,
     )
+
+
+def _names(entries: list[dict[str, Any]] | None) -> tuple[str, ...]:
+    return tuple(entry["name"] for entry in entries or ())
 
 
 def _anime(node: dict[str, Any]) -> Anime:
