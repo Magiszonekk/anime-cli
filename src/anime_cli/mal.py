@@ -1,8 +1,8 @@
-"""The MyAnimeList API. Season lists only need a Client ID, not an account."""
+"""The MyAnimeList API. Public data only needs a Client ID, the user's list needs a login."""
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, Self
 
@@ -15,8 +15,10 @@ API = "https://api.myanimelist.net/v2/"
 USER_AGENT = f"anime-cli/{__version__} (+https://github.com/Magiszonekk/anime-cli)"
 SEASONS = ("winter", "spring", "summer", "fall")
 NOT_SHOWS = ("music", "pv", "cm")  # music videos, trailers and commercials
-# What _anime() reads, on top of the id and title that every answer has.
-TITLE_FIELDS = "alternative_titles,media_type,num_episodes,start_season"
+# What _title() reads, on top of the id and title that every answer has.
+TITLE_FIELDS = (
+    "alternative_titles,media_type,num_episodes,start_season,start_date,end_date,status,mean"
+)
 
 
 class MalError(Exception):
@@ -27,19 +29,50 @@ class InvalidClientId(MalError):
     """MyAnimeList does not know the Client ID."""
 
 
+class LoginRequired(MalError):
+    """There is no login, or MyAnimeList does not accept it any more."""
+
+    def __init__(self, message: str = "MyAnimeList wants you to log in again: anime login") -> None:
+        super().__init__(message)
+
+
+class Rejected(MalError):
+    """MyAnimeList does not accept this one request, others can still work."""
+
+
 class Airing(StrEnum):
     UPCOMING = "not_yet_aired"
     NOW = "currently_airing"
     FINISHED = "finished_airing"
 
 
+class ListState(StrEnum):
+    WATCHING = "watching"
+    COMPLETED = "completed"
+    ON_HOLD = "on_hold"
+    DROPPED = "dropped"
+    PLANNED = "plan_to_watch"
+
+
 @dataclass(frozen=True, slots=True)
-class SeasonTitle:
+class ListStatus:
+    """What the user's list says about a title."""
+
+    state: ListState
+    watched: int  # how many episodes, during a rewatch it starts again from zero
+    updated_at: float  # any change counts, also a new score
+    is_rewatching: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class MalTitle:
     anime: Anime
     airing: Airing
+    start_season: tuple[int, str] | None
     start_date: str | None  # as precise as it is known: "2027-01-10", "2027-01" or "2027"
-    score: float | None
-    is_new: bool  # False for shows that go on from an earlier season
+    end_date: str | None
+    score: float | None  # the average of all users
+    listed: ListStatus | None = None  # only known in the user's own list
 
 
 def season_at(day: date, offset: int = 0) -> tuple[int, str]:
@@ -49,12 +82,18 @@ def season_at(day: date, offset: int = 0) -> tuple[int, str]:
 
 
 class MyAnimeList:
-    def __init__(self, client_id: str, transport: httpx.BaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        client_id: str,
+        login: httpx.Auth | None = None,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
         self._client = httpx.Client(
             base_url=API,
+            auth=login,
             transport=transport,
-            headers={"X-MAL-CLIENT-ID": client_id, "User-Agent": USER_AGENT},
-            timeout=15,
+            headers={"User-Agent": USER_AGENT} | ({} if login else {"X-MAL-CLIENT-ID": client_id}),
+            timeout=httpx.Timeout(15, connect=5),
         )
 
     def close(self) -> None:
@@ -68,9 +107,9 @@ class MyAnimeList:
 
     def check_client_id(self) -> None:
         """Raise ``InvalidClientId`` if MyAnimeList does not know the Client ID."""
-        self._get("anime/ranking", {"ranking_type": "all", "limit": 1})
+        self._request("GET", "anime/ranking", params={"ranking_type": "all", "limit": 1})
 
-    def season(self, year: int, name: str) -> list[SeasonTitle]:
+    def season(self, year: int, name: str) -> list[MalTitle]:
         """Return the shows of a season by popularity, new ones before continuing ones."""
         items = self._items(
             f"anime/season/{year}/{name}",
@@ -78,44 +117,81 @@ class MyAnimeList:
                 "limit": 500,  # the most it allows
                 "sort": "anime_num_list_users",
                 "nsfw": "true",  # otherwise some ordinary shows are missing, like Ranma 1/2
-                "fields": f"{TITLE_FIELDS},start_date,status,mean,nsfw",
+                "fields": f"{TITLE_FIELDS},nsfw",
             },
         )
         titles = [
-            SeasonTitle(
-                anime=_anime(node),
-                airing=Airing(node["status"]),
-                start_date=node.get("start_date"),
-                score=node.get("mean"),
-                is_new=node.get("start_season") == {"year": year, "season": name},
-            )
+            _title(node)
             for node in (item["node"] for item in items)
             if node["media_type"] not in NOT_SHOWS and node.get("nsfw") != "black"
         ]
-        return sorted(titles, key=lambda title: not title.is_new)
+        return sorted(titles, key=lambda title: title.start_season != (year, name))
+
+    def user_name(self) -> str:
+        return self._request("GET", "users/@me")["name"]
+
+    def my_list(self) -> list[MalTitle]:
+        """Return everything on the user's list."""
+        items = self._items(
+            "users/@me/animelist",
+            {
+                "limit": 1000,  # the most it allows
+                "nsfw": "true",
+                "fields": f"{TITLE_FIELDS},list_status{{is_rewatching}}",
+            },
+        )
+        return [_title(item["node"], item["list_status"]) for item in items]
+
+    def progress(self, mal_id: int) -> tuple[ListStatus | None, int | None]:
+        """Return what the user's list says about a title, and how many episodes it has."""
+        fields = "num_episodes,my_list_status{is_rewatching}"
+        node = self._request("GET", f"anime/{mal_id}", params={"fields": fields})
+        listed = node.get("my_list_status")
+        return _list_status(listed) if listed else None, node["num_episodes"] or None
+
+    def update(self, mal_id: int, changes: Mapping[str, str | int]) -> ListStatus:
+        """Change a title on the user's list, or add it. Returns its status afterwards."""
+        return _list_status(self._request("PATCH", f"anime/{mal_id}/my_list_status", data=changes))
 
     def _items(self, url: str, params: Mapping[str, str | int]) -> Iterator[dict[str, Any]]:
         """Yield the items of a list from all its pages."""
-        page = self._get(url, params)
+        page = self._request("GET", url, params=params)
         yield from page["data"]
         while following := page.get("paging", {}).get("next"):
-            page = self._get(following)
+            page = self._request("GET", following)
             yield from page["data"]
 
-    def _get(self, url: str, params: Mapping[str, str | int] | None = None) -> dict[str, Any]:
+    def _request(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
         try:
-            response = self._client.get(url, params=params)
+            response = self._client.request(method, url, **kwargs)
         except httpx.HTTPError as error:
             reason = str(error) or type(error).__name__
-            raise MalError(f"Could not reach MyAnimeList: {reason}") from error
-        if response.status_code == 400 and "Invalid client id" in response.text:
+            raise MalError(f"Could not reach MyAnimeList: {reason}.") from error
+        status = response.status_code
+        if status == 400 and "Invalid client id" in response.text:
             raise InvalidClientId("MyAnimeList does not accept the Client ID.")
-        if response.status_code != 200:
-            raise MalError(f"MyAnimeList refused the request (HTTP {response.status_code}).")
+        if status == 401:
+            raise LoginRequired
+        if status != 200:
+            kind = Rejected if status in (400, 404) else MalError
+            raise kind(f"MyAnimeList refused the request (HTTP {status}).")
         try:
             return response.json()
         except ValueError as error:
             raise MalError("MyAnimeList answered in an unexpected way. Try again later.") from error
+
+
+def _title(node: dict[str, Any], listed: dict[str, Any] | None = None) -> MalTitle:
+    season = node.get("start_season")
+    return MalTitle(
+        anime=_anime(node),
+        airing=Airing(node["status"]),
+        start_season=(season["year"], season["season"]) if season else None,
+        start_date=node.get("start_date"),
+        end_date=node.get("end_date"),
+        score=node.get("mean"),
+        listed=_list_status(listed) if listed else None,
+    )
 
 
 def _anime(node: dict[str, Any]) -> Anime:
@@ -131,4 +207,13 @@ def _anime(node: dict[str, Any]) -> Anime:
         kind=None if kind == "unknown" else kind.replace("_", " ").upper(),
         year=(node.get("start_season") or {}).get("year"),
         episode_count=node["num_episodes"] or None,  # 0 means unknown
+    )
+
+
+def _list_status(listed: dict[str, Any]) -> ListStatus:
+    return ListStatus(
+        state=ListState(listed.get("status") or "watching"),  # the documentation allows null
+        watched=listed["num_episodes_watched"],
+        updated_at=datetime.fromisoformat(listed["updated_at"]).timestamp(),
+        is_rewatching=listed.get("is_rewatching", False),
     )

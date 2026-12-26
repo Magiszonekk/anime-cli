@@ -1,14 +1,34 @@
 """MyAnimeList with canned answers in the shape of the real ones."""
 
-from datetime import date
+from datetime import UTC, date, datetime
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
 
-from anime_cli.mal import Airing, InvalidClientId, MalError, MyAnimeList, SeasonTitle, season_at
+from anime_cli.mal import (
+    Airing,
+    InvalidClientId,
+    ListState,
+    ListStatus,
+    LoginRequired,
+    MalError,
+    MalTitle,
+    MyAnimeList,
+    Rejected,
+    season_at,
+)
 from anime_cli.models import Anime
 
 CLIENT_ID = "0123456789abcdef" * 2
+LISTED = {
+    "status": "watching",
+    "score": 0,
+    "num_episodes_watched": 5,
+    "is_rewatching": False,
+    "updated_at": "2026-12-20T18:00:00+00:00",
+}
+UPDATED_AT = datetime(2026, 12, 20, 18, tzinfo=UTC).timestamp()
 
 
 def item(mal_id, title, **fields):
@@ -70,6 +90,7 @@ def test_season_describes_its_titles():
                 "Kusuriya no Hitorigoto 3rd Season",
                 alternative_titles=names,
                 status="finished_airing",
+                end_date="2026-12-18",
                 mean=8.4,
             ),
             item(1, "Untranslated", media_type="tv_special", num_episodes=0),
@@ -77,7 +98,7 @@ def test_season_describes_its_titles():
     )
     known, sparse = mal.season(2026, "fall")
 
-    assert known == SeasonTitle(
+    assert known == MalTitle(
         anime=Anime(
             provider="myanimelist",
             provider_id="61987",
@@ -89,16 +110,14 @@ def test_season_describes_its_titles():
             episode_count=12,
         ),
         airing=Airing.FINISHED,
+        start_season=(2026, "fall"),
         start_date="2026-10-02",
+        end_date="2026-12-18",
         score=8.4,
-        is_new=True,
     )
     assert (sparse.anime.title, sparse.anime.alt_titles) == ("Untranslated", ())
-    assert (sparse.anime.kind, sparse.anime.episode_count, sparse.score) == (
-        "TV SPECIAL",
-        None,
-        None,
-    )
+    assert (sparse.anime.kind, sparse.anime.episode_count) == ("TV SPECIAL", None)
+    assert (sparse.score, sparse.end_date) == (None, None)
 
 
 def test_season_asks_for_everything_at_once():
@@ -122,11 +141,7 @@ def test_new_shows_come_before_continuing_ones():
     )
 
     titles = mal.season(2026, "fall")
-    assert [(title.anime.title, title.is_new) for title in titles] == [
-        ("Popular", True),
-        ("Less popular", True),
-        ("One Piece", False),
-    ]
+    assert [title.anime.title for title in titles] == ["Popular", "Less popular", "One Piece"]
 
 
 def test_only_shows_are_listed():
@@ -152,6 +167,46 @@ def test_season_reads_every_page():
     assert str(requests[1].url) == following
 
 
+def test_my_list_has_the_status_of_every_title():
+    completed = LISTED | {"status": "completed", "is_rewatching": True, "num_episodes_watched": 2}
+    mal, requests = open_mal(
+        page(item(1, "A") | {"list_status": LISTED}, item(2, "B") | {"list_status": completed})
+    )
+    first, second = mal.my_list()
+
+    assert requests[0].url.path == "/v2/users/@me/animelist"
+    assert first.anime.mal_id == 1
+    assert first.listed == ListStatus(ListState.WATCHING, 5, UPDATED_AT)
+    assert second.listed == ListStatus(ListState.COMPLETED, 2, UPDATED_AT, is_rewatching=True)
+
+
+@pytest.mark.parametrize(
+    ("node", "progress"),
+    [
+        (
+            {"id": 1, "num_episodes": 12, "my_list_status": LISTED},
+            (ListStatus(ListState.WATCHING, 5, UPDATED_AT), 12),
+        ),
+        ({"id": 1, "num_episodes": 0}, (None, None)),  # not on the list, length unknown
+    ],
+)
+def test_progress(node, progress):
+    mal, _ = open_mal(httpx.Response(200, json=node))
+
+    assert mal.progress(1) == progress
+
+
+def test_update_sends_only_the_changes():
+    mal, requests = open_mal(httpx.Response(200, json=LISTED | {"num_episodes_watched": 6}))
+    status = mal.update(52991, {"status": "watching", "num_watched_episodes": 6})
+
+    [request] = requests
+    assert (request.method, request.url.path) == ("PATCH", "/v2/anime/52991/my_list_status")
+    form = parse_qs(request.content.decode())
+    assert form == {"status": ["watching"], "num_watched_episodes": ["6"]}
+    assert status.watched == 6
+
+
 @pytest.mark.parametrize(
     ("answer", "error", "message"),
     [
@@ -160,6 +215,8 @@ def test_season_reads_every_page():
             InvalidClientId,
             "does not accept the Client ID",
         ),
+        (httpx.Response(401, json={"error": "invalid_token"}), LoginRequired, "anime login"),
+        (httpx.Response(404, json={"message": "", "error": "not_found"}), Rejected, "HTTP 404"),
         (httpx.Response(403, json={"message": "", "error": "forbidden"}), MalError, "HTTP 403"),
         (httpx.Response(200, text="<html>Maintenance</html>"), MalError, "unexpected way"),
         (httpx.ConnectTimeout("timed out"), MalError, "Could not reach MyAnimeList: timed out"),
@@ -168,5 +225,6 @@ def test_season_reads_every_page():
 def test_errors(answer, error, message):
     mal, _ = open_mal(answer)
 
-    with pytest.raises(error, match=message):
-        mal.season(2026, "fall")
+    with pytest.raises(error, match=message) as caught:
+        mal.progress(1)
+    assert caught.type is error

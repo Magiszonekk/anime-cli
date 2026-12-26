@@ -41,6 +41,13 @@ MIGRATIONS = (
         PRIMARY KEY (anime_id, episode)
     ) STRICT, WITHOUT ROWID;
     """,
+    """
+    -- The highest finished episode that MyAnimeList has not been told about.
+    ALTER TABLE anime ADD COLUMN unsent REAL;
+    UPDATE anime SET unsent = (
+        SELECT max(episode) FROM progress WHERE anime_id = anime.id AND watched
+    );
+    """,
 )
 
 
@@ -71,6 +78,7 @@ class Entry:
     anime: Anime
     audio: Audio
     last: Progress  # the most recently played episode, not the highest number
+    watched_up_to: float  # the highest finished episode, 0 when there is none
 
     @property
     def completed(self) -> bool:
@@ -104,6 +112,7 @@ class History:
         audio: Audio = Audio.SUB,
     ) -> None:
         """Remember how far a viewing got. Meant to be called repeatedly during playback."""
+        finished = is_finished(position, duration)
         with self._transaction():
             anime_id = self._find(anime)
             if position < MIN_POSITION and not self._is_interrupted(anime_id, episode):
@@ -119,15 +128,24 @@ class History:
                     watched = max(watched, excluded.watched),
                     updated_at = excluded.updated_at
                 """,
-                (
-                    anime_id,
-                    episode,
-                    position,
-                    duration,
-                    is_finished(position, duration),
-                    time.time(),
-                ),
+                (anime_id, episode, position, duration, finished, time.time()),
             )
+            if finished:
+                self._db.execute(
+                    "UPDATE anime SET unsent = max(coalesce(unsent, 0), ?) WHERE id = ?",
+                    (episode, anime_id),
+                )
+
+    def unsent(self) -> list[tuple[Anime, float]]:
+        """Return the finished episodes that MyAnimeList does not know, the highest per title."""
+        rows = self._db.execute("SELECT * FROM anime WHERE unsent IS NOT NULL ORDER BY id")
+        return [(_anime(row), row["unsent"]) for row in rows]
+
+    def mark_sent(self, anime: Anime, episode: float) -> None:
+        self._db.execute(
+            "UPDATE anime SET unsent = NULL WHERE id = ? AND unsent <= ?",
+            (self._find(anime), episode),
+        )
 
     def progress(self, anime: Anime) -> dict[float, Progress]:
         """Return the progress of every started episode, keyed by episode number."""
@@ -141,25 +159,19 @@ class History:
         # With exactly one max() SQLite takes the bare progress columns from that same row.
         rows = self._db.execute(
             """
-            SELECT anime.*, episode, position, duration, watched, max(updated_at) AS updated_at
+            SELECT anime.*, episode, position, duration, watched, max(updated_at) AS updated_at,
+                   (SELECT coalesce(max(episode), 0) FROM progress
+                    WHERE anime_id = anime.id AND watched) AS watched_up_to
             FROM anime JOIN progress ON progress.anime_id = anime.id
             GROUP BY anime.id
             """
         )
         entries = [
             Entry(
-                anime=Anime(
-                    provider=row["provider"],
-                    provider_id=row["provider_id"],
-                    title=row["title"],
-                    mal_id=row["mal_id"],
-                    anilist_id=row["anilist_id"],
-                    kind=row["kind"],
-                    year=row["year"],
-                    episode_count=row["episode_count"],
-                ),
+                anime=_anime(row),
                 audio=Audio(row["audio"]),
                 last=_progress(row),
+                watched_up_to=row["watched_up_to"],
             )
             for row in rows
         ]
@@ -239,6 +251,19 @@ class History:
             self._db.execute("ROLLBACK")
             raise
         self._db.execute("COMMIT")
+
+
+def _anime(row: sqlite3.Row) -> Anime:
+    return Anime(
+        provider=row["provider"],
+        provider_id=row["provider_id"],
+        title=row["title"],
+        mal_id=row["mal_id"],
+        anilist_id=row["anilist_id"],
+        kind=row["kind"],
+        year=row["year"],
+        episode_count=row["episode_count"],
+    )
 
 
 def _progress(row: sqlite3.Row) -> Progress:

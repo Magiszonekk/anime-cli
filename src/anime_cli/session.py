@@ -8,6 +8,7 @@ from anime_cli.history import History, Progress
 from anime_cli.models import Anime, Audio, Episode, Stream
 from anime_cli.providers import NotFound, Provider
 from anime_cli.text import printable
+from anime_cli.tracker import Tracker, latest
 
 SAVE_INTERVAL = 5.0  # seconds between saves, the most that a crash can cost
 
@@ -17,16 +18,19 @@ class Session:
         self,
         provider: Provider,
         history: History,
+        tracker: Tracker,
         anime: Anime,
         audio: Audio = Audio.SUB,
         max_height: int | None = None,
     ) -> None:
-        self.anime, self.episodes = _open(provider, anime, audio)
+        self.anime, self.episodes = open_title(provider, anime, audio)
         if not self.episodes:
             what = "English dub" if audio is Audio.DUB else "episodes"
             raise NotFound(f'{provider.name} lists no {what} of "{printable(anime.title)}" yet.')
+        self.listed = tracker.status(self.anime)  # on MyAnimeList, before anything is played
         self._provider = provider
         self._history = history
+        self._tracker = tracker
         self._audio = audio
         self._max_height = max_height
 
@@ -49,7 +53,10 @@ class Session:
 
     def up_next(self) -> Episode | None:
         """Return the interrupted episode or the one after the last finished, if it is out."""
-        last = max(self.progress().values(), key=lambda item: item.updated_at, default=None)
+        played = self.progress().values()
+        here = max(played, key=lambda item: item.updated_at, default=None)
+        watched_up_to = max((item.episode for item in played if item.watched), default=0)
+        last = latest(here, watched_up_to, self.listed)
         if last is None:
             return self.episodes[0]
         if not last.finished:
@@ -96,7 +103,10 @@ class Session:
                 duration = position  # the announced length can be missing or a little off
         finally:
             save()
-        return self.progress().get(episode.number)
+        progress = self.progress().get(episode.number)
+        if progress is not None and progress.finished:
+            self._tracker.send()
+        return progress
 
 
 def _prefer(streams: Sequence[Stream], max_height: int | None) -> Sequence[Stream]:
@@ -106,7 +116,7 @@ def _prefer(streams: Sequence[Stream], max_height: int | None) -> Sequence[Strea
     return sorted(streams, key=lambda stream: max((stream.height or 0) - max_height, 0))
 
 
-def _open(provider: Provider, anime: Anime, audio: Audio) -> tuple[Anime, list[Episode]]:
+def open_title(provider: Provider, anime: Anime, audio: Audio) -> tuple[Anime, list[Episode]]:
     """Return the title as the provider knows it, with its episodes."""
     if anime.provider == provider.name:
         try:

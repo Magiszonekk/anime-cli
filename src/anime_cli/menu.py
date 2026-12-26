@@ -11,12 +11,18 @@ class MenuError(Exception):
     """The menu cannot be shown. The message is shown to the user."""
 
 
-def choose(prompt: str, labels: Sequence[str], default: int = 0, header: str = "") -> int | None:
+def choose(
+    prompt: str,
+    labels: Sequence[str],
+    default: int = 0,
+    header: str = "",
+    always_ask: bool = False,
+) -> int | None:
     """Return the index of the chosen label, None when the user backs out.
 
-    A single label is chosen without asking.
+    A single label is chosen without asking, unless ``always_ask`` is set.
     """
-    if len(labels) == 1:
+    if len(labels) == 1 and not always_ask:
         return 0
     if shutil.which("fzf") is None:
         raise MenuError("fzf is not installed.")

@@ -1,4 +1,4 @@
-"""The user's own access to MyAnimeList."""
+"""The user's own Client ID for MyAnimeList."""
 
 import os
 import tempfile
@@ -22,14 +22,19 @@ def client_id_path() -> Path:
     return user_config_path("anime-cli", appauthor=False) / "mal-client-id"
 
 
-def connect() -> MyAnimeList:
-    """Open MyAnimeList, after asking for a Client ID if there is none yet."""
+def get_client_id() -> str:
+    """Return the Client ID, after asking for it if there is none yet."""
     path = client_id_path()
     client_id = path.read_text().strip() if path.exists() else ""
     if not client_id:
         client_id = _ask_for_client_id()
-        _write_private(path, client_id)
-    return MyAnimeList(client_id)
+        write_private(path, client_id)
+    return client_id
+
+
+def connect() -> MyAnimeList:
+    """Open MyAnimeList without an account, which is enough for public data."""
+    return MyAnimeList(get_client_id())
 
 
 def _ask_for_client_id() -> str:
@@ -53,7 +58,7 @@ def _is_known(client_id: str) -> bool:
     return True
 
 
-def _write_private(path: Path, text: str) -> None:
+def write_private(path: Path, text: str) -> None:
     """Replace a file with one that only the user can read."""
     path.parent.mkdir(parents=True, exist_ok=True)
     # Temporary files are created with these permissions, so it is never readable by others.

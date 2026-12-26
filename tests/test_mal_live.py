@@ -6,8 +6,9 @@ from datetime import date
 import pytest
 
 from anime_cli.mal import Airing, InvalidClientId, MyAnimeList, season_at
+from anime_cli.models import Audio
 from anime_cli.providers.miruro import Miruro
-from anime_cli.session import Session
+from anime_cli.session import open_title
 
 pytestmark = pytest.mark.live
 
@@ -25,8 +26,9 @@ def mal():
 def test_neighbouring_seasons(mal, offset):
     titles = mal.season(*season_at(date.today(), offset))
 
-    assert sum(title.is_new for title in titles) > 20
-    assert titles[0].is_new
+    season = season_at(date.today(), offset)
+    assert sum(title.start_season == season for title in titles) > 20
+    assert titles[0].start_season == season
     if offset == 1:
         assert any(title.airing is Airing.UPCOMING for title in titles)
 
@@ -37,9 +39,9 @@ def test_popular_titles_are_found_on_the_video_site(mal):
 
     with Miruro() as site:
         for anime in out[:3]:
-            session = Session(site, None, anime)
-            assert session.anime.mal_id == anime.mal_id
-            assert session.episodes
+            found, episodes = open_title(site, anime, Audio.SUB)
+            assert found.mal_id == anime.mal_id
+            assert episodes
 
 
 def test_unknown_client_id_is_recognised():

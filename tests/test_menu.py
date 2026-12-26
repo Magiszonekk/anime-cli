@@ -48,6 +48,13 @@ def test_single_label_needs_no_menu(monkeypatch):
     assert choose("Title", ["Frieren"]) == 0
 
 
+@needs_fzf
+def test_single_label_can_still_be_asked_about(typed):
+    typed("bleach")
+
+    assert choose("Unfinished", ["Frieren"], always_ask=True) is None
+
+
 def test_reports_missing_fzf(monkeypatch):
     monkeypatch.setenv("PATH", "")
 

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from anime_cli.history import History, HistoryError
+from anime_cli.history import MIGRATIONS, History, HistoryError
 from anime_cli.models import Anime, Audio
 
 LENGTH = 1440.0
@@ -183,6 +183,46 @@ def test_reports_a_location_that_cannot_be_used(tmp_path):
 
     with pytest.raises(HistoryError, match="Cannot open the watch history"):
         History(tmp_path / "file" / "history.db")
+
+
+def test_highest_finished_episode_waits_to_be_sent(history):
+    history.record(FRIEREN, 2, 1400, LENGTH)
+    history.record(FRIEREN, 1, 1400, LENGTH)
+    history.record(FRIEREN, 3, 600, LENGTH)
+    history.record(ONE_PIECE, 5, 600, LENGTH)
+
+    assert history.unsent() == [(FRIEREN, 2)]
+    history.mark_sent(FRIEREN, 1)  # an episode finished meanwhile must not get lost
+    assert history.unsent() == [(FRIEREN, 2)]
+    history.mark_sent(FRIEREN, 2)
+    assert history.unsent() == []
+
+
+def test_entries_know_the_highest_finished_episode(history):
+    history.record(FRIEREN, 5, 1400, LENGTH)
+    history.record(FRIEREN, 2, 600, LENGTH)
+    history.record(ONE_PIECE, 7, 600, LENGTH)
+
+    one_piece, frieren = history.entries()
+    assert (frieren.last.episode, frieren.watched_up_to) == (2, 5)
+    assert one_piece.watched_up_to == 0
+
+
+def test_history_from_the_first_version_is_kept_and_sent(tmp_path):
+    path = tmp_path / "history.db"
+    with closing(sqlite3.connect(path, autocommit=True)) as db:
+        db.executescript(MIGRATIONS[0])
+        db.execute("PRAGMA user_version = 1")
+        title = (1, 52991, 154587, "site-a", "frieren", FRIEREN.title, "TV", 2023, 28, "sub")
+        db.execute("INSERT INTO anime VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", title)
+        db.executemany(
+            "INSERT INTO progress VALUES (1, ?, ?, 1440, ?, 0)",
+            [(1, 1440, 1), (2, 1440, 1), (3, 600, 0)],
+        )
+
+    with History(path) as history:
+        assert history.progress(FRIEREN)[3].position == 600
+        assert history.unsent() == [(FRIEREN, 2)]
 
 
 def test_reports_a_damaged_file(tmp_path):
