@@ -1,0 +1,193 @@
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
+
+import pytest
+
+from anime_cli.history import History, HistoryError
+from anime_cli.models import Anime, Audio
+
+LENGTH = 1440.0
+FRIEREN = Anime(
+    provider="site-a",
+    provider_id="frieren",
+    title="Frieren: Beyond Journey's End",
+    mal_id=52991,
+    anilist_id=154587,
+    kind="TV",
+    year=2023,
+    episode_count=28,
+)
+ONE_PIECE = Anime(provider="site-a", provider_id="one-piece", title="One Piece", mal_id=21)
+
+
+@pytest.fixture
+def history(tmp_path):
+    with History(tmp_path / "history.db") as history:
+        yield history
+
+
+def test_remembers_where_an_episode_was_stopped(history):
+    history.record(FRIEREN, 3, 754.2, LENGTH, Audio.DUB)
+
+    [entry] = history.entries()
+    assert entry.anime == FRIEREN
+    assert entry.audio is Audio.DUB
+    assert (entry.last.episode, entry.last.position, entry.last.duration) == (3, 754.2, LENGTH)
+    assert not entry.last.finished
+
+
+def test_a_quick_look_at_a_new_episode_leaves_no_trace(history):
+    history.record(FRIEREN, 8, 12, LENGTH)
+
+    assert history.entries() == []
+    assert history.progress(FRIEREN) == {}
+
+
+def test_rewinding_a_started_episode_is_remembered(history):
+    history.record(FRIEREN, 8, 600, LENGTH)
+    history.record(FRIEREN, 8, 12, LENGTH)
+
+    assert history.progress(FRIEREN)[8].position == 12
+
+
+def test_a_quick_look_at_a_finished_episode_changes_nothing(history):
+    history.record(FRIEREN, 8, 1400, LENGTH)
+    history.record(FRIEREN, 8, 12, LENGTH)
+
+    assert history.progress(FRIEREN)[8].position == 1400
+
+
+@pytest.mark.parametrize(("position", "watched"), [(1200, False), (1230, True), (1440, True)])
+def test_episode_counts_as_watched_after_85_percent(history, position, watched):
+    history.record(FRIEREN, 3, position, LENGTH)
+
+    assert history.progress(FRIEREN)[3].watched is watched
+
+
+def test_rewatching_keeps_the_episode_watched_but_not_finished(history):
+    history.record(FRIEREN, 3, 1400, LENGTH)
+    history.record(FRIEREN, 3, 300, LENGTH)
+
+    progress = history.progress(FRIEREN)[3]
+    assert progress.watched
+    assert not progress.finished
+
+
+def test_unknown_length_never_counts_as_watched(history):
+    history.record(FRIEREN, 3, 1400, None)
+
+    assert not history.progress(FRIEREN)[3].watched
+
+
+def test_known_length_is_not_forgotten(history):
+    history.record(FRIEREN, 3, 600, LENGTH)
+    history.record(FRIEREN, 3, 610, None)
+
+    assert history.progress(FRIEREN)[3].duration == LENGTH
+
+
+def test_title_survives_a_change_of_source(history):
+    moved = replace(FRIEREN, provider="site-b", provider_id="9f8e")
+    history.record(FRIEREN, 1, 1400, LENGTH)
+    history.record(moved, 2, 600, LENGTH)
+
+    [entry] = history.entries()
+    assert entry.anime == moved
+    assert set(history.progress(FRIEREN)) == {1, 2}
+
+
+def test_missing_ids_are_filled_in_and_kept(history):
+    history.record(replace(FRIEREN, mal_id=None), 1, 600, LENGTH)
+    history.record(FRIEREN, 1, 700, LENGTH)
+    history.record(replace(FRIEREN, mal_id=None, anilist_id=None), 1, 800, LENGTH)
+
+    [entry] = history.entries()
+    assert entry.anime == FRIEREN
+    assert entry.last.position == 800
+
+
+def test_different_mal_ids_stay_apart_despite_a_shared_anilist_id(history):
+    other = replace(FRIEREN, provider_id="part-2", mal_id=1)
+    history.record(FRIEREN, 1, 600, LENGTH)
+    history.record(other, 1, 900, LENGTH)
+
+    assert history.progress(FRIEREN)[1].position == 600
+    assert history.progress(other)[1].position == 900
+
+
+def test_source_id_reused_for_another_title_does_not_mix_them(history):
+    other = replace(ONE_PIECE, provider_id=FRIEREN.provider_id)
+    history.record(FRIEREN, 1, 600, LENGTH)
+    history.record(other, 1, 900, LENGTH)
+
+    assert history.progress(FRIEREN)[1].position == 600
+    assert history.progress(other)[1].position == 900
+
+
+def test_entries_are_sorted_by_last_activity(history):
+    history.record(FRIEREN, 5, 1400, LENGTH)
+    history.record(ONE_PIECE, 1100, 600, LENGTH)
+    history.record(FRIEREN, 2, 600, LENGTH)
+
+    entries = history.entries()
+    assert [(entry.anime.title, entry.last.episode) for entry in entries] == [
+        (FRIEREN.title, 2),
+        (ONE_PIECE.title, 1100),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("episode", "position", "episode_count", "completed"),
+    [
+        (28, 1400, 28, True),
+        (28, 600, 28, False),
+        (27, 1400, 28, False),
+        (28, 1400, None, False),
+    ],
+)
+def test_completed_needs_the_last_planned_episode(
+    history, episode, position, episode_count, completed
+):
+    history.record(replace(FRIEREN, episode_count=episode_count), episode, position, LENGTH)
+
+    assert history.entries()[0].completed is completed
+
+
+def test_history_is_kept_between_runs(tmp_path):
+    path = tmp_path / "new-directory" / "history.db"
+    with History(path) as history:
+        history.record(FRIEREN, 3, 600, LENGTH)
+    with History(path) as history:
+        assert history.progress(FRIEREN)[3].position == 600
+
+
+def test_default_location_is_the_user_data_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    History().close()
+
+    assert (tmp_path / "anime-cli" / "history.db").is_file()
+
+
+def test_refuses_a_file_from_a_newer_version(tmp_path):
+    path = tmp_path / "history.db"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA user_version = 99")
+
+    with pytest.raises(HistoryError, match="newer version"):
+        History(path)
+
+
+def test_reports_a_location_that_cannot_be_used(tmp_path):
+    (tmp_path / "file").touch()
+
+    with pytest.raises(HistoryError, match="Cannot open the watch history"):
+        History(tmp_path / "file" / "history.db")
+
+
+def test_reports_a_damaged_file(tmp_path):
+    path = tmp_path / "history.db"
+    path.write_bytes(b"this is not a database" * 100)
+
+    with pytest.raises(HistoryError, match="Cannot open the watch history"):
+        History(path)

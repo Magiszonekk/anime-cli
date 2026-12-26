@@ -1,0 +1,251 @@
+"""Local watch history, kept in SQLite."""
+
+import sqlite3
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Self
+
+from platformdirs import user_data_path
+
+from anime_cli.models import Anime, Audio
+
+WATCHED_SHARE = 0.85  # an episode counts as watched from this point on
+MIN_POSITION = 30.0  # seconds; starting an episode for less than this leaves no trace
+
+# Each script raises the schema version by one. Never edit a script that has been released.
+MIGRATIONS = (
+    """
+    CREATE TABLE anime (
+        id            INTEGER PRIMARY KEY,
+        mal_id        INTEGER UNIQUE,
+        anilist_id    INTEGER,
+        provider      TEXT NOT NULL,
+        provider_id   TEXT NOT NULL,
+        title         TEXT NOT NULL,
+        kind          TEXT,
+        year          INTEGER,
+        episode_count INTEGER,
+        audio         TEXT NOT NULL
+    ) STRICT;
+
+    CREATE TABLE progress (
+        anime_id   INTEGER NOT NULL REFERENCES anime (id) ON DELETE CASCADE,
+        episode    REAL NOT NULL,
+        position   REAL NOT NULL,
+        duration   REAL,
+        watched    INTEGER NOT NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (anime_id, episode)
+    ) STRICT, WITHOUT ROWID;
+    """,
+)
+
+
+class HistoryError(Exception):
+    """The history file cannot be used. The message is shown to the user."""
+
+
+def is_finished(position: float, duration: float | None) -> bool:
+    return duration is not None and duration > 0 and position >= duration * WATCHED_SHARE
+
+
+@dataclass(frozen=True, slots=True)
+class Progress:
+    episode: float
+    position: float  # seconds
+    duration: float | None
+    watched: bool  # finished at least once, rewatching does not clear it
+    updated_at: float
+
+    @property
+    def finished(self) -> bool:
+        """Whether the latest viewing got to the end."""
+        return is_finished(self.position, self.duration)
+
+
+@dataclass(frozen=True, slots=True)
+class Entry:
+    anime: Anime
+    audio: Audio
+    last: Progress  # the most recently played episode, not the highest number
+
+    @property
+    def completed(self) -> bool:
+        """Whether nothing is left to watch. Always False when the total is unknown."""
+        total = self.anime.episode_count
+        return total is not None and self.last.finished and self.last.episode >= total
+
+
+class History:
+    def __init__(self, path: Path | None = None) -> None:
+        path = path or user_data_path("anime-cli", appauthor=False) / "history.db"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._db = sqlite3.connect(path, autocommit=True)
+            self._db.row_factory = sqlite3.Row
+            try:
+                self._db.execute("PRAGMA foreign_keys = ON")
+                self._migrate()
+            except sqlite3.Error:
+                self._db.close()
+                raise
+        except (OSError, sqlite3.Error) as error:
+            raise HistoryError(f"Cannot open the watch history at {path}: {error}") from error
+
+    def record(
+        self,
+        anime: Anime,
+        episode: float,
+        position: float,
+        duration: float | None,
+        audio: Audio = Audio.SUB,
+    ) -> None:
+        """Remember how far a viewing got. Meant to be called repeatedly during playback."""
+        with self._transaction():
+            anime_id = self._find(anime)
+            if position < MIN_POSITION and not self._is_interrupted(anime_id, episode):
+                return
+            anime_id = self._save_anime(anime_id, anime, audio)
+            self._db.execute(
+                """
+                INSERT INTO progress (anime_id, episode, position, duration, watched, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (anime_id, episode) DO UPDATE SET
+                    position = excluded.position,
+                    duration = coalesce(excluded.duration, duration),
+                    watched = max(watched, excluded.watched),
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    anime_id,
+                    episode,
+                    position,
+                    duration,
+                    is_finished(position, duration),
+                    time.time(),
+                ),
+            )
+
+    def progress(self, anime: Anime) -> dict[float, Progress]:
+        """Return the progress of every started episode, keyed by episode number."""
+        rows = self._db.execute(
+            "SELECT * FROM progress WHERE anime_id = ? ORDER BY episode", (self._find(anime),)
+        )
+        return {row["episode"]: _progress(row) for row in rows}
+
+    def entries(self) -> list[Entry]:
+        """Return every title with its latest progress, most recent first."""
+        # With exactly one max() SQLite takes the bare progress columns from that same row.
+        rows = self._db.execute(
+            """
+            SELECT anime.*, episode, position, duration, watched, max(updated_at) AS updated_at
+            FROM anime JOIN progress ON progress.anime_id = anime.id
+            GROUP BY anime.id
+            """
+        )
+        entries = [
+            Entry(
+                anime=Anime(
+                    provider=row["provider"],
+                    provider_id=row["provider_id"],
+                    title=row["title"],
+                    mal_id=row["mal_id"],
+                    anilist_id=row["anilist_id"],
+                    kind=row["kind"],
+                    year=row["year"],
+                    episode_count=row["episode_count"],
+                ),
+                audio=Audio(row["audio"]),
+                last=_progress(row),
+            )
+            for row in rows
+        ]
+        return sorted(entries, key=lambda entry: entry.last.updated_at, reverse=True)
+
+    def close(self) -> None:
+        self._db.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def _find(self, anime: Anime) -> int | None:
+        """Return the row describing the same title, even if it came from another source."""
+        # A weaker identifier only counts when the stronger ones do not contradict it.
+        conditions = (
+            "mal_id = :mal_id",
+            "anilist_id = :anilist_id AND (mal_id IS NULL OR :mal_id IS NULL)",
+            "provider = :provider AND provider_id = :provider_id"
+            " AND (mal_id IS NULL OR :mal_id IS NULL)"
+            " AND (anilist_id IS NULL OR :anilist_id IS NULL)",
+        )
+        for condition in conditions:
+            row = self._db.execute(
+                f"SELECT id FROM anime WHERE {condition}", asdict(anime)
+            ).fetchone()
+            if row is not None:
+                return row["id"]
+        return None
+
+    def _is_interrupted(self, anime_id: int | None, episode: float) -> bool:
+        row = self._db.execute(
+            "SELECT * FROM progress WHERE anime_id = ? AND episode = ?", (anime_id, episode)
+        ).fetchone()
+        return row is not None and not _progress(row).finished
+
+    def _save_anime(self, anime_id: int | None, anime: Anime, audio: Audio) -> int:
+        values = asdict(anime) | {"id": anime_id, "audio": audio.value}
+        return self._db.execute(
+            """
+            INSERT INTO anime (id, mal_id, anilist_id, provider, provider_id,
+                               title, kind, year, episode_count, audio)
+            VALUES (:id, :mal_id, :anilist_id, :provider, :provider_id,
+                    :title, :kind, :year, :episode_count, :audio)
+            ON CONFLICT (id) DO UPDATE SET
+                mal_id = coalesce(excluded.mal_id, mal_id),
+                anilist_id = coalesce(excluded.anilist_id, anilist_id),
+                provider = excluded.provider,
+                provider_id = excluded.provider_id,
+                title = excluded.title,
+                kind = coalesce(excluded.kind, kind),
+                year = coalesce(excluded.year, year),
+                episode_count = coalesce(excluded.episode_count, episode_count),
+                audio = excluded.audio
+            RETURNING id
+            """,
+            values,
+        ).fetchone()["id"]
+
+    def _migrate(self) -> None:
+        with self._transaction():
+            version = self._db.execute("PRAGMA user_version").fetchone()[0]
+            if version > len(MIGRATIONS):
+                raise sqlite3.DatabaseError("it was written by a newer version of anime-cli")
+            for script in MIGRATIONS[version:]:
+                self._db.executescript(script)
+            self._db.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._db.execute("ROLLBACK")
+            raise
+        self._db.execute("COMMIT")
+
+
+def _progress(row: sqlite3.Row) -> Progress:
+    return Progress(
+        episode=row["episode"],
+        position=row["position"],
+        duration=row["duration"],
+        watched=bool(row["watched"]),
+        updated_at=row["updated_at"],
+    )
