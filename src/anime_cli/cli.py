@@ -3,10 +3,13 @@
 import argparse
 import sys
 from collections.abc import Sequence
-from datetime import datetime
+from dataclasses import replace
+from datetime import date, datetime
 
 from anime_cli import __version__
+from anime_cli.credentials import client_id_path, connect
 from anime_cli.history import Entry, History, HistoryError, Progress
+from anime_cli.mal import Airing, InvalidClientId, MalError, SeasonTitle, season_at
 from anime_cli.menu import MenuError, choose
 from anime_cli.models import Anime, Audio, Episode, Stream
 from anime_cli.player import PlayerError
@@ -24,7 +27,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         with History() as history:
             return args.run(args, history)
-    except (HistoryError, MenuError, PlayerError, ProviderError) as error:
+    except InvalidClientId as error:
+        hint = f"To enter another one, delete {client_id_path()}"
+        print(f"anime: {error} {hint}", file=sys.stderr)
+        return 1
+    except (HistoryError, MalError, MenuError, PlayerError, ProviderError) as error:
         print(f"anime: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
@@ -50,15 +57,27 @@ def _parser() -> argparse.ArgumentParser:
         help="highest quality to use if there is a choice, for example 720",
     )
 
-    search = commands.add_parser("search", parents=[playback], help="find a title and watch it")
+    dub = argparse.ArgumentParser(add_help=False)
+    dub.add_argument(
+        "--dub", action="store_true", help="English audio instead of Japanese with subtitles"
+    )
+
+    search = commands.add_parser(
+        "search", parents=[playback, dub], help="find a title and watch it"
+    )
     search.add_argument("title", nargs="+")
     search.add_argument(
         "-e", "--episode", type=float, metavar="NUMBER", help="play this episode, skip the menu"
     )
-    search.add_argument(
-        "--dub", action="store_true", help="English audio instead of Japanese with subtitles"
-    )
     search.set_defaults(run=_search)
+
+    season = commands.add_parser(
+        "season", parents=[playback, dub], help="see what airs this season and watch it"
+    )
+    season.add_argument(
+        "which", nargs="?", choices=["previous", "next"], help="look at another season instead"
+    )
+    season.set_defaults(run=_season)
 
     resume = commands.add_parser(
         "continue", parents=[playback], help="go back to where you stopped"
@@ -85,6 +104,25 @@ def _search(args: argparse.Namespace, history: History) -> int:
         number = args.episode
         episode = _pick_episode(session) if number is None else session.episode(number)
         _watch(session, episode)
+    return 0
+
+
+def _season(args: argparse.Namespace, history: History) -> int:
+    offset = {"previous": -1, "next": 1}.get(args.which, 0)
+    year, name = season_at(date.today(), offset)
+    with connect() as mal:
+        titles = mal.season(year, name)
+    choice = choose(f"{name.capitalize()} {year}", [_describe_seasonal(title) for title in titles])
+    if choice is None:
+        return 0
+    title = titles[choice]
+    if title.airing is Airing.UPCOMING:
+        print(f"{printable(title.anime.title)} is not out yet ({_premiere(title)}).")
+        return 0
+    with default_provider() as provider:
+        audio = Audio.DUB if args.dub else Audio.SUB
+        session = Session(provider, history, title.anime, audio, args.quality)
+        _watch(session, _pick_episode(session))
     return 0
 
 
@@ -156,11 +194,23 @@ def _report_stream(stream: Stream) -> None:
     print(f"  from {printable(stream.server)}{quality}")
 
 
-def _describe_anime(anime: Anime) -> str:
+def _describe_anime(anime: Anime, *more: str | None) -> str:
     count = f"{anime.episode_count} ep." if anime.episode_count else None
     year = str(anime.year) if anime.year else None
-    details = ", ".join(filter(None, [anime.kind, year, count]))
+    details = ", ".join(filter(None, [anime.kind, year, count, *more]))
     return f"{anime.title} ({details})" if details else anime.title
+
+
+def _describe_seasonal(title: SeasonTitle) -> str:
+    # New titles all have the same year, for the others it tells when they started.
+    anime = replace(title.anime, year=None) if title.is_new else title.anime
+    when = {Airing.UPCOMING: _premiere(title), Airing.NOW: "airing"}.get(title.airing)
+    score = f"score {title.score:.2f}" if title.score else None
+    return _describe_anime(anime, when, score)
+
+
+def _premiere(title: SeasonTitle) -> str:
+    return f"starts {title.start_date}" if title.start_date else "no start date yet"
 
 
 def _describe_episode(episode: Episode, progress: Progress | None) -> str:

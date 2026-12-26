@@ -43,6 +43,10 @@ ani-cli i curd są na GPL-3.0, więc nie kopiujemy ani nie tłumaczymy ich kodu.
 API MAL ma gotową listę sezonu i nie wymaga do niej logowania, wystarczy Client ID. Zwraca
 te same ID, po których rozpoznajemy tytuły w historii.
 
+Najpierw idą nowości, potem serie trwające od wcześniejszych sezonów, jedne i drugie od
+najpopularniejszych. Pomijamy teledyski, zwiastuny, reklamy i tytuły dla dorosłych. MAL
+domyślnie ukrywa też część zwykłych serii (np. „Ranma ½”), więc prosimy go o pełną listę.
+
 Odrzucone:
 
 - AniList: w próbie z 2026-12-26 działał bez klucza i podawał termin następnego odcinka,

@@ -107,27 +107,32 @@ def _prefer(streams: Sequence[Stream], max_height: int | None) -> Sequence[Strea
 
 
 def _open(provider: Provider, anime: Anime, audio: Audio) -> tuple[Anime, list[Episode]]:
-    """Return the episodes, looking the title up again when its id has changed."""
+    """Return the title as the provider knows it, with its episodes."""
     if anime.provider == provider.name:
         try:
             return anime, provider.episodes(anime, audio)
         except NotFound:
-            found = _find_again(provider, anime)
+            found = _find(provider, anime)  # its id there may have changed
             if found is None or found.provider_id == anime.provider_id:
                 raise  # the id is not the problem
     else:
-        found = _find_again(provider, anime)
+        found = _find(provider, anime)
         if found is None:
-            raise NotFound(f'"{printable(anime.title)}" is not available on {provider.name}.')
+            raise NotFound(
+                f'Could not find "{printable(anime.title)}" on {provider.name}. '
+                "To look for it yourself: anime search <title>"
+            )
     return found, provider.episodes(found, audio)
 
 
-def _find_again(provider: Provider, anime: Anime) -> Anime | None:
-    for candidate in provider.search(anime.title):
-        if anime.mal_id is not None and candidate.mal_id is not None:
-            same = candidate.mal_id == anime.mal_id
-        else:
-            same = anime.anilist_id is not None and candidate.anilist_id == anime.anilist_id
-        if same:
-            return candidate
+def _find(provider: Provider, anime: Anime) -> Anime | None:
+    """Look a title up by its names and recognise it by its ids."""
+    for title in (anime.title, *anime.alt_titles):
+        for candidate in provider.search(title):
+            if anime.mal_id is not None and candidate.mal_id is not None:
+                same = candidate.mal_id == anime.mal_id
+            else:
+                same = anime.anilist_id is not None and candidate.anilist_id == anime.anilist_id
+            if same:
+                return candidate
     return None

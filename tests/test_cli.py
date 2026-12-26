@@ -1,12 +1,14 @@
 """Runs whole commands with a fake site, player and menu."""
 
 from dataclasses import replace
+from datetime import date
 
 import pytest
 
 from anime_cli import cli, player, session
 from anime_cli.cli import main
 from anime_cli.history import History
+from anime_cli.mal import Airing, InvalidClientId, MalError, SeasonTitle
 from anime_cli.models import Anime, Audio, Episode, Stream
 from anime_cli.player import Ending, PlayerError
 from anime_cli.providers import NotFound, Provider, ProviderUnavailable
@@ -90,9 +92,37 @@ class FakeMenu:
         return next(index for index, label in enumerate(labels) if answer in label)
 
 
+class FakeMal:
+    """Stands in for MyAnimeList."""
+
+    def __init__(self):
+        self.titles = []
+        self.error = None
+        self.asked = []
+
+    def season(self, year, name):
+        self.asked.append((year, name))
+        if self.error:
+            raise self.error
+        return self.titles
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        pass
+
+
+def seasonal(anime, airing=Airing.NOW, start_date="2026-10-02", score=8.4, is_new=True):
+    """Describe a title the way MyAnimeList does, without the site's id."""
+    anime = replace(anime, provider="myanimelist", provider_id=str(anime.mal_id))
+    return SeasonTitle(anime, airing, start_date, score, is_new)
+
+
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
 
 
 @pytest.fixture(autouse=True)
@@ -114,6 +144,13 @@ def menu(monkeypatch):
     menu = FakeMenu()
     monkeypatch.setattr(cli, "choose", menu.choose)
     return menu
+
+
+@pytest.fixture(autouse=True)
+def mal(monkeypatch):
+    mal = FakeMal()
+    monkeypatch.setattr(cli, "connect", lambda: mal)
+    return mal
 
 
 def test_search_plays_the_chosen_episode(site, viewer, menu, capsys):
@@ -351,6 +388,106 @@ def test_titles_cannot_control_the_terminal(site, viewer, capsys):
     output = capsys.readouterr().out
     assert "\x1b" not in output + viewer.titles[0]
     assert "\x07" not in output + viewer.titles[0]
+
+
+@pytest.mark.parametrize(
+    ("args", "season", "prompt"),
+    [
+        ([], (2026, "fall"), "Fall 2026"),
+        (["previous"], (2026, "summer"), "Summer 2026"),
+        (["next"], (2027, "winter"), "Winter 2027"),
+    ],
+)
+def test_season_is_counted_from_today(mal, menu, monkeypatch, args, season, prompt):
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 26)
+
+    monkeypatch.setattr(cli, "date", Today)
+    mal.titles = [seasonal(FRIEREN), seasonal(FRIEREN_2)]
+    menu.answers = [None]
+
+    assert main(["season", *args]) == 0
+    assert mal.asked == [season]
+    assert menu.shown[0][0] == prompt
+
+
+def test_season_menu_describes_the_titles(mal, menu):
+    one_piece = replace(FRIEREN, title="One Piece", year=1999, episode_count=None)
+    mal.titles = [
+        seasonal(FRIEREN, Airing.FINISHED),
+        seasonal(FRIEREN_2, score=None),
+        seasonal(FRIEREN_2, Airing.UPCOMING, start_date="2027-01-10", score=None),
+        seasonal(FRIEREN_2, Airing.UPCOMING, start_date=None, score=None),
+        seasonal(one_piece, score=8.72, is_new=False),
+    ]
+    menu.answers = [None]
+    main(["season"])
+
+    _, labels, _ = menu.shown[0]
+    assert labels == [
+        "Frieren (TV, 4 ep., score 8.40)",
+        "Frieren Season 2 (TV, 4 ep., airing)",
+        "Frieren Season 2 (TV, 4 ep., starts 2027-01-10)",
+        "Frieren Season 2 (TV, 4 ep., no start date yet)",
+        "One Piece (TV, 1999, airing, score 8.72)",
+    ]
+
+
+def test_season_leads_to_playback(site, viewer, menu, mal):
+    site.titles = [FRIEREN, FRIEREN_2]
+    mal.titles = [seasonal(FRIEREN), seasonal(FRIEREN_2)]
+    menu.answers = ["Season 2", "2.5"]
+    viewer.stops = [600, 700]
+
+    assert main(["season"]) == 0
+    assert main(["continue"]) == 0
+    assert viewer.titles == ["Frieren Season 2, episode 2.5"] * 2
+    assert viewer.starts == [0, 600]
+    assert len(site.searches) == 1  # from then on the site's own id is known
+
+
+def test_season_title_is_found_under_its_other_name(site, viewer, menu, mal):
+    mal.titles = [seasonal(replace(FRIEREN, title="Sousou no Frieren", alt_titles=("Frieren",)))]
+    menu.answers = ["2"]
+    viewer.stops = [600]
+
+    assert main(["season", "--dub"]) == 0
+    assert site.searches == ["Sousou no Frieren", "Frieren"]
+    assert viewer.titles == ["Frieren, episode 2"]
+    assert "/dub/" in viewer.urls[0][0]
+
+
+def test_season_title_is_not_confused_with_a_namesake(site, viewer, mal, capsys):
+    site.titles = [replace(FRIEREN, mal_id=1)]
+    mal.titles = [seasonal(FRIEREN)]
+
+    assert main(["season"]) == 1
+    assert 'Could not find "Frieren" on fake' in capsys.readouterr().err
+    assert viewer.titles == []
+
+
+def test_upcoming_title_is_not_looked_up(site, mal, capsys):
+    mal.titles = [seasonal(FRIEREN, Airing.UPCOMING, start_date="2027-01-10")]
+
+    assert main(["season", "next"]) == 0
+    assert capsys.readouterr().out == "Frieren is not out yet (starts 2027-01-10).\n"
+    assert site.searches == []
+
+
+def test_mal_errors_are_one_line(mal, capsys):
+    mal.error = MalError("Could not reach MyAnimeList.")
+
+    assert main(["season"]) == 1
+    assert capsys.readouterr().err == "anime: Could not reach MyAnimeList.\n"
+
+
+def test_refused_client_id_can_be_replaced(mal, capsys):
+    mal.error = InvalidClientId("MyAnimeList does not accept the Client ID.")
+
+    assert main(["season"]) == 1
+    assert "anime-cli/mal-client-id" in capsys.readouterr().err
 
 
 def test_without_a_command_help_is_shown(capsys):
