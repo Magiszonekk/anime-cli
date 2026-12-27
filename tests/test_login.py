@@ -9,6 +9,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -1362,15 +1363,15 @@ def test_account_that_cannot_be_read_never_took_over(content):
 
 def test_new_token_is_never_seen_with_the_old_moment(site, monkeypatch):
     log_in_as(site, "first")
-    write = login.write_private
+    replace = os.replace
     moments = []
 
-    def look_then_write(path, text):
-        if path == token_path():
+    def look_then_replace(source, target):
+        if target == token_path():
             moments.append(account_since())  # what goes with the new token from now on
-        write(path, text)
+        replace(source, target)
 
-    monkeypatch.setattr(login, "write_private", look_then_write)
+    monkeypatch.setattr(os, "replace", look_then_replace)
     log_in_as(site, "second")
 
     assert moments == [account_since()]
@@ -1534,3 +1535,29 @@ def test_lock_file_that_root_has_made_does_not_stop_a_login(site, monkeypatch):
     with open_account() as account:
         assert account.user_name() == "tester"
     assert saved_token()["refresh"] == "refresh-2"
+
+
+@pytest.mark.parametrize("failing", [1, 2])
+def test_login_that_cannot_be_saved_changes_nothing(site, monkeypatch, failing):
+    """Or the old account would stay logged in with another one noted as having taken over."""
+    log_in_as(site, "first")
+    before = token_path().read_text(), account_path().read_text()
+    files = sorted(path.name for path in token_path().parent.iterdir())
+    make = tempfile.NamedTemporaryFile
+    made = []
+
+    def full_disk(text):
+        raise OSError(28, "No space left on device")
+
+    def make_on_a_filling_disk(*args, **kwargs):
+        made.append(make(*args, **kwargs))
+        if len(made) == failing:
+            monkeypatch.setattr(made[-1], "write", full_disk)
+        return made[-1]
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", make_on_a_filling_disk)
+    with pytest.raises(MalError, match="Could not save your login"):
+        log_in_as(site, "second")
+
+    assert (token_path().read_text(), account_path().read_text()) == before
+    assert sorted(path.name for path in token_path().parent.iterdir()) == files

@@ -2,6 +2,8 @@
 
 import os
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from platformdirs import user_config_path
@@ -73,6 +75,13 @@ def _ask_for_client_id() -> None:
 
 def write_private(path: Path, text: str) -> None:
     """Replace a file with one that only the user can read."""
+    with replacing_privately(path, text):
+        pass
+
+
+@contextmanager
+def replacing_privately(path: Path, text: str) -> Iterator[None]:
+    """Like write_private(), but the file takes its place only once the block has ended well."""
     path.parent.mkdir(parents=True, exist_ok=True)
     name = None
     try:
@@ -80,6 +89,7 @@ def write_private(path: Path, text: str) -> None:
         with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as file:
             name = file.name
             file.write(text)
+        yield
         os.replace(name, path)
     finally:
         if name is not None:

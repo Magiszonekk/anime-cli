@@ -27,7 +27,12 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import httpx
 from platformdirs import user_data_path
 
-from anime_cli.credentials import REDIRECT_URL, get_client_id, write_private
+from anime_cli.credentials import (
+    REDIRECT_URL,
+    get_client_id,
+    replacing_privately,
+    write_private,
+)
 from anime_cli.mal import TIMEOUT, USER_AGENT, LoginRequired, MalError, MyAnimeList
 from anime_cli.threads import DaemonPool
 
@@ -400,9 +405,13 @@ class _Token:
     def save(self, name: str | None = None) -> None:
         """Save a new login, whatever was saved before, and whose it is if that is known."""
         with _locked(_FILE_LOCK):
-            if name is not None:
-                _note_account(name)  # first, or the new token is seen with the old moment
-            self._write()
+            if name is None:
+                self._write()
+                return
+            # The token is written first and put in place last: a full disk must not leave
+            # another account noted, and nobody may see the new token with the old moment.
+            with replacing_privately(token_path(), json.dumps(asdict(self))):
+                _note_account(name)
 
     def save_renewed(self, replaced: Self) -> bool:
         """Save a renewed token, unless the file no longer holds ``replaced``.
@@ -468,9 +477,10 @@ class Login(httpx.Auth):
         patience = limit if limit is not None and limit < TIMEOUT else None
         issued_before = self._issued
         unrenewed, failure = None, None  # the token that a renewal was tried for, and why not
-        if time.time() >= self._token.renew_at:
-            unrenewed = self._token
-            failure = self._renew(unrenewed, patience=patience)  # if it fails, the old may work
+        token = self._token
+        if time.time() >= token.renew_at:
+            unrenewed = token
+            failure = self._renew(token, patience=patience)  # if it fails, the old may work
         # More than one other token may have to be tried: what somebody else has saved can be
         # out of date too, and then it has to be renewed like our own.
         for more in (2, 1, 0):  # how often it can still be sent again
