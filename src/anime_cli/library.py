@@ -1,16 +1,15 @@
 """The user's titles: the local history put together with their MyAnimeList list."""
 
 from collections.abc import Iterable, Sequence
-from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from threading import Semaphore, Thread
 
 from anime_cli.history import Entry, Progress
 from anime_cli.mal import Airing, ListState, ListStatus, MalTitle
 from anime_cli.models import Anime, Audio, Episode
 from anime_cli.providers import Provider, ProviderError
 from anime_cli.session import open_title
+from anime_cli.threads import DaemonPool
 from anime_cli.tracker import latest
 
 RECENT = timedelta(days=30)  # how long the last episodes of a show that ended count as new
@@ -91,20 +90,9 @@ def find_new_episodes(
         new = [episode for episode in episodes if episode.number > title.status.watched]
         return replace(title, anime=anime), new
 
-    turns = Semaphore(CHECKS_AT_ONCE)
-
-    def check_in_turn(title: Title, answer: Future) -> None:
-        with turns:
-            try:
-                answer.set_result(check(title))
-            except BaseException as error:  # a thread cannot raise to its caller by itself
-                answer.set_exception(error)
-
-    answers = [Future() for _ in titles]
-    for title, answer in zip(titles, answers, strict=True):
-        # Daemon threads, so that quitting does not wait for the site. A thread pool would.
-        Thread(target=check_in_turn, args=(title, answer), daemon=True).start()
-    results = [answer.result() for answer in answers]
+    with DaemonPool(CHECKS_AT_ONCE) as pool:  # quitting must not wait for the site
+        answers = [pool.submit(check, title) for title in titles]
+        results = [answer.result() for answer in answers]
     errors = [result for result in results if isinstance(result, ProviderError)]
     found = [result for result in results if not isinstance(result, ProviderError)]
     return [(title, episodes) for title, episodes in found if episodes], errors
