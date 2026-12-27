@@ -185,7 +185,7 @@ class Backend:
 
     @property
     def user_name(self) -> str | None:
-        """The name of the account, None until load_list() has run."""
+        """The name of the account, None until load_list() has brought the list."""
         return self._connection.user_name
 
     def reconnect(self) -> None:
@@ -335,9 +335,10 @@ class Backend:
             if connection is not self._connection:
                 return  # logged out or in meanwhile
             try:
-                if connection.user_name is None:
-                    connection.user_name = connection.account.user_name()
+                name = connection.user_name or connection.account.user_name()
                 connection.listed = connection.account.my_list()
+                # Only now: a name without a list would read as a list that is empty.
+                connection.user_name = name
                 self._tracker.note_list(connection.account, connection.listed)
             except MalError as error:
                 self._tracker.note_failure(connection.account, error)

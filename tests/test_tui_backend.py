@@ -737,6 +737,20 @@ def test_a_login_file_that_cannot_be_read_changes_nothing(saved, start, monkeypa
     assert backend.user_name == "tester"
 
 
+def test_the_name_is_only_there_once_the_list_is(saved, start):
+    saved.account = FakeMal()
+    saved.account.errors["my_list"] = MalError("Could not reach MyAnimeList.")
+    backend = start()
+    with pytest.raises(MalError):
+        backend.load_list()
+    assert backend.user_name is None
+
+    saved.account.errors.clear()
+    backend.load_list()
+
+    assert backend.user_name == "tester"
+
+
 def test_a_season_is_loaded_once_unless_refreshed(saved, start):
     saved.public.shows = [on_mal(FRIEREN)]
     backend = start()
