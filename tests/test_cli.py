@@ -186,7 +186,7 @@ def test_quality_is_a_preference_not_a_filter(viewer, quality, order):
 
 
 def test_progress_survives_ctrl_c(viewer, monkeypatch):
-    def interrupted(streams, title, start, on_progress, on_stream):
+    def interrupted(streams, title, start, on_progress, on_stream, **kwargs):
         on_progress(600, LENGTH)
         raise KeyboardInterrupt
 
@@ -204,7 +204,7 @@ def test_progress_is_saved_during_playback(monkeypatch):
     now = 0.0
     saved = []
 
-    def play(streams, title, start, on_progress, on_stream):
+    def play(streams, title, start, on_progress, on_stream, **kwargs):
         nonlocal now
         for _ in range(60):
             now += 1

@@ -1,7 +1,9 @@
 """Watching one title: which episode is next, playing it and saving the progress."""
 
+import threading
 import time
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 
 from anime_cli import player
 from anime_cli.history import History, Progress
@@ -31,12 +33,11 @@ class Session:
         self._provider = provider
         self._history = history
         self._tracker = tracker
-        self._audio = audio
-        self._max_height = max_height
+        self.audio = audio
+        self.max_height = max_height  # a preference that can change between two episodes
 
     def describe(self, episode: Episode) -> str:
-        title = printable(self.anime.title)
-        return title if self.anime.episode_count == 1 else f"{title}, episode {episode.label}"
+        return printable(self.anime.title) + episode_suffix(self.anime, episode)
 
     def progress(self) -> dict[float, Progress]:
         return self._history.progress(self.anime)
@@ -66,47 +67,79 @@ class Session:
         return self.after(last.episode)
 
     def play(
-        self, episode: Episode, on_stream: Callable[[Stream], None] = lambda stream: None
+        self,
+        episode: Episode,
+        on_stream: Callable[[Stream], None] = lambda stream: None,
+        on_progress: Callable[[float, float | None], None] = lambda position, duration: None,
+        on_pause: Callable[[bool], None] = lambda paused: None,
+        on_picture: Callable[[], None] = lambda: None,
+        on_saved: Callable[[Progress | None], None] = lambda progress: None,
+        stop: threading.Event | None = None,
+        player_lock: AbstractContextManager[object] | None = None,
     ) -> Progress | None:
         """Play an episode from where it was left and return its progress afterwards.
 
         Returns None when it was closed too early to be remembered.
-        """
-        streams = self._provider.streams(self.anime, episode, self._audio)
-        before = self.progress().get(episode.number)
-        start = before.position if before and not before.finished else 0.0
-        position: float | None = None  # stays None until something is on the screen
-        duration: float | None = None
-        saved_at = time.monotonic()
 
-        def save() -> None:
-            nonlocal saved_at
-            if position is not None:
-                self._history.record(self.anime, episode.number, position, duration, self._audio)
+        ``stop`` ends the playback from another thread, as in ``player.play``. When it is set
+        before the player opens, for example while the streams are still being looked up, the
+        player does not open at all and the result is None.
+        ``player_lock`` is held from just before the player opens until the position is stored,
+        for callers that must not have two players at a time. ``on_saved`` gets the progress at
+        that moment, before MyAnimeList is told, which can take long. It is called after a
+        playback that failed as well.
+        """
+        streams = self._provider.streams(self.anime, episode, self.audio)
+        if stop is not None and stop.is_set():
+            return None
+        with player_lock or nullcontext():
+            if stop is not None and stop.is_set():  # while waiting for the lock
+                return None
+            # Read only now: a player that had the lock before may just have stored this.
+            before = self.progress().get(episode.number)
+            start = before.position if before and not before.finished else 0.0
+            position: float | None = None  # stays None until mpv tells where it is
+            duration: float | None = None
             saved_at = time.monotonic()
 
-        def on_progress(new_position: float, new_duration: float | None) -> None:
-            nonlocal position, duration
-            position, duration = new_position, new_duration
-            if time.monotonic() - saved_at >= SAVE_INTERVAL:
-                save()
+            def save() -> None:
+                nonlocal saved_at
+                if position is not None:
+                    self._history.record(self.anime, episode.number, position, duration, self.audio)
+                saved_at = time.monotonic()
 
-        try:
-            ending = player.play(
-                _prefer(streams, self._max_height),
-                self.describe(episode),
-                start=start,
-                on_progress=on_progress,
-                on_stream=on_stream,
-            )
-            if ending is player.Ending.FINISHED:
-                duration = position  # the announced length can be missing or a little off
-        finally:
-            save()
-        progress = self.progress().get(episode.number)
+            def progressed(new_position: float, new_duration: float | None) -> None:
+                nonlocal position, duration
+                position, duration = new_position, new_duration
+                if time.monotonic() - saved_at >= SAVE_INTERVAL:
+                    save()
+                on_progress(new_position, new_duration)
+
+            try:
+                ending = player.play(
+                    _prefer(streams, self.max_height),
+                    self.describe(episode),
+                    start=start,
+                    on_progress=progressed,
+                    on_stream=on_stream,
+                    on_pause=on_pause,
+                    on_picture=on_picture,
+                    stop=stop,
+                )
+                if ending is player.Ending.FINISHED:
+                    duration = position  # the announced length can be missing or a little off
+            finally:
+                save()
+                progress = self.progress().get(episode.number)
+                on_saved(progress)
         if progress is not None and progress.finished:
             self._tracker.send()
         return progress
+
+
+def episode_suffix(anime: Anime, episode: Episode) -> str:
+    """What follows the title when an episode is named. A film needs no episode number."""
+    return "" if anime.episode_count == 1 else f", episode {episode.label}"
 
 
 def _prefer(streams: Sequence[Stream], max_height: int | None) -> Sequence[Stream]:

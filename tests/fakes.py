@@ -1,5 +1,8 @@
 """Stand-ins for the video site, mpv, the menu and MyAnimeList, shared by several tests."""
 
+import asyncio
+import queue
+import threading
 import time
 from dataclasses import replace
 
@@ -70,24 +73,144 @@ class FakeSite(Provider):
 
 
 class FakePlayer:
-    """Stands in for mpv. The viewer closes each video at the next position from ``stops``."""
+    """Stands in for mpv.
+
+    The viewer closes each video at the next position from ``stops``. With ``holds`` set, a video
+    stays open instead, until the test lets it go on or the program stops it.
+    """
 
     def __init__(self):
         self.stops = []
         self.titles = []
         self.starts = []
         self.urls = []
+        self.holds = False
+        self.videos = queue.Queue()  # the held ones, in the order they were opened
+        self.open = 0  # how many of them are open now
+        self.most_open = 0
+        self._counting = threading.Lock()
 
-    def play(self, streams, title, start, on_progress, on_stream):
+    def play(
+        self,
+        streams,
+        title,
+        start,
+        on_progress,
+        on_stream,
+        on_pause=lambda paused: None,
+        on_picture=lambda: None,
+        stop=None,
+    ):
+        if stop is not None and stop.is_set():
+            return Ending.STOPPED
         self.titles.append(title)
         self.starts.append(start)
         self.urls.append([stream.url for stream in streams])
-        stop = self.stops.pop(0)
+        if self.holds:
+            video = FakeVideo(title, streams, on_progress, on_stream, on_pause, on_picture)
+            return self._hold(video, stop)
+        position = self.stops.pop(0)
         on_stream(streams[0])
-        if isinstance(stop, Exception):
-            raise stop
-        on_progress(stop, LENGTH)
-        return Ending.FINISHED if stop == LENGTH else Ending.STOPPED
+        if isinstance(position, Exception):
+            raise position
+        on_progress(position, LENGTH)
+        on_picture()
+        return Ending.FINISHED if position == LENGTH else Ending.STOPPED
+
+    async def video(self):
+        """Wait for the next held video to open, while the interface goes on."""
+        async with asyncio.timeout(10):
+            while self.videos.empty():
+                await asyncio.sleep(0.01)
+        return self.videos.get()
+
+    def _hold(self, video, stop):
+        with self._counting:
+            self.open += 1
+            self.most_open = max(self.most_open, self.open)
+        try:
+            video.next_stream()
+            self.videos.put(video)
+            return video.run(stop)
+        finally:
+            with self._counting:
+                self.open -= 1
+            video.closed.set()
+
+
+class FakeVideo:
+    """A video that stays open while the test plays the viewer.
+
+    It is opening its first stream and has no picture until ``move``. The methods that act on it
+    return once that has happened, in the thread of the player like the real one.
+    """
+
+    def __init__(self, title, streams, on_progress, on_stream, on_pause, on_picture):
+        self.title = title
+        self.closed = threading.Event()
+        self.stopped = False  # by the program, not by the viewer
+        self._streams = iter(streams)
+        self._on_progress = on_progress
+        self._on_stream = on_stream
+        self._on_pause = on_pause
+        self._on_picture = on_picture
+        self._actions = queue.Queue()
+
+    def move(self, position, duration=LENGTH, picture=True):
+        """Report a position. Without a picture mpv is still on its way there."""
+
+        def report():
+            self._on_progress(position, duration)
+            if picture:
+                self._on_picture()
+
+        self._act(report)
+
+    def pause(self, paused=True):
+        self._act(lambda: self._on_pause(paused))
+
+    def fail_over(self):
+        """The stream breaks off and the next one takes over."""
+        self._act(self.next_stream)
+
+    def close(self):
+        """The viewer closes the window."""
+        self._act(lambda: Ending.STOPPED)
+
+    def finish(self):
+        """It plays to the end."""
+        self.move(LENGTH)
+        self._act(lambda: Ending.FINISHED)
+
+    def fail(self, error):
+        def give_up():
+            raise error
+
+        self._act(give_up)
+
+    def next_stream(self):
+        self._on_stream(next(self._streams))
+
+    def run(self, stop):
+        """What the player does until the video is over."""
+        while stop is None or not stop.is_set():
+            try:
+                action, done = self._actions.get(timeout=0.01)
+            except queue.Empty:
+                continue
+            try:
+                ending = action()
+            finally:
+                done.set()
+            if isinstance(ending, Ending):
+                return ending
+        self.stopped = True
+        return Ending.STOPPED
+
+    def _act(self, action):
+        done = threading.Event()
+        self._actions.put((action, done))
+        assert done.wait(10), f"{self.title} is not open any more"
 
 
 class FakeMenu:
