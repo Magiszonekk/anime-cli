@@ -1,11 +1,14 @@
 """The local history put together with the user's MyAnimeList list."""
 
+import subprocess
+import sys
 from datetime import date
+from threading import Barrier, Lock
 
 import pytest
 
 from anime_cli.history import Entry, Progress
-from anime_cli.library import Title, combine, find_new_episodes
+from anime_cli.library import CHECKS_AT_ONCE, Title, combine, find_new_episodes
 from anime_cli.mal import Airing, ListState, ListStatus, MalTitle
 from anime_cli.models import Anime, Audio, Episode
 from anime_cli.providers import Provider, ProviderUnavailable
@@ -111,3 +114,56 @@ def test_find_new_episodes():
     assert title.anime.provider_id == "found"
     assert [episode.number for episode in episodes] == [6, 7]
     assert str(error) == "The site does not respond."
+
+
+def test_a_few_titles_are_checked_at_a_time():
+    together = Barrier(CHECKS_AT_ONCE, timeout=5)  # breaks if fewer are checked at once
+    lock = Lock()
+    running = most = 0
+
+    class SlowSite(Site):
+        def episodes(self, anime, audio=Audio.SUB):
+            nonlocal running, most
+            with lock:
+                running += 1
+                most = max(most, running)
+            together.wait()
+            with lock:
+                running -= 1
+            return [Episode(1)]
+
+    numbers = range(1, 3 * CHECKS_AT_ONCE + 1)
+    titles = [
+        Title(Anime("site", str(n), f"Title {n}", n), Audio.SUB, None, 0, on_mal("watching"))
+        for n in numbers
+    ]
+    found, _ = find_new_episodes(SlowSite(), titles)
+
+    assert most == CHECKS_AT_ONCE
+    assert [title.anime.mal_id for title, _ in found] == list(numbers)  # the order stays
+
+
+def test_quitting_does_not_wait_for_the_checks():
+    program = """
+import threading
+
+from anime_cli.library import Title, find_new_episodes
+from anime_cli.models import Anime, Audio
+
+asked = threading.Event()
+
+
+class DeadSite:
+    name = "site"
+
+    def episodes(self, anime, audio):
+        asked.set()
+        threading.Event().wait()
+
+
+title = Title(Anime("site", "x", "X"), Audio.SUB, None, 0, None)
+threading.Thread(target=find_new_episodes, args=(DeadSite(), [title] * 9), daemon=True).start()
+assert asked.wait(5)
+"""
+
+    subprocess.run([sys.executable, "-c", program], check=True, timeout=30)

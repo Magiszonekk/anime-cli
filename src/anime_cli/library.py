@@ -1,9 +1,10 @@
 """The user's titles: the local history put together with their MyAnimeList list."""
 
 from collections.abc import Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from threading import Semaphore, Thread
 
 from anime_cli.history import Entry, Progress
 from anime_cli.mal import Airing, ListState, ListStatus, MalTitle
@@ -90,8 +91,20 @@ def find_new_episodes(
         new = [episode for episode in episodes if episode.number > title.status.watched]
         return replace(title, anime=anime), new
 
-    with ThreadPoolExecutor(CHECKS_AT_ONCE) as pool:
-        results = list(pool.map(check, titles))
+    turns = Semaphore(CHECKS_AT_ONCE)
+
+    def check_in_turn(title: Title, answer: Future) -> None:
+        with turns:
+            try:
+                answer.set_result(check(title))
+            except BaseException as error:  # a thread cannot raise to its caller by itself
+                answer.set_exception(error)
+
+    answers = [Future() for _ in titles]
+    for title, answer in zip(titles, answers, strict=True):
+        # Daemon threads, so that quitting does not wait for the site. A thread pool would.
+        Thread(target=check_in_turn, args=(title, answer), daemon=True).start()
+    results = [answer.result() for answer in answers]
     errors = [result for result in results if isinstance(result, ProviderError)]
     found = [result for result in results if not isinstance(result, ProviderError)]
     return [(title, episodes) for title, episodes in found if episodes], errors
