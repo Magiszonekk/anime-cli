@@ -29,6 +29,9 @@ OPTIONS = (
     "--force-window=immediate",  # shows that something is happening while a stream opens
     "--script-opts-append=osc-idlescreen=no",
     "--keep-open=no",  # the end of the file has to be reported
+    "--loop-file=no",  # a loop or a cut in the user's mpv.conf would change where an episode ends
+    "--end=none",
+    "--length=none",
     "--resume-playback=no",  # positions are kept in our own history
     "--save-position-on-quit=no",
     "--ytdl=no",  # the URLs are direct, yt-dlp would only delay the error

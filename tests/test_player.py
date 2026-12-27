@@ -732,3 +732,18 @@ def test_a_subtitle_that_does_not_load_does_not_spoil_a_jump_to_the_end(stream, 
     mpv("seek", 60)
 
     assert watching.result.result(timeout=20) is Ending.FINISHED
+
+
+@needs_mpv
+@pytest.mark.parametrize("line", ["loop-file=inf", "loop=yes", "end=-30", "length=60"])
+def test_a_line_in_mpv_conf_does_not_move_the_end_of_an_episode(line, stream, fast, tmp_path):
+    with (tmp_path / "mpv.conf").open("a") as config:
+        config.write(f"{line}\n")
+    log = Log()
+    running = Running([stream(), stream()], start=40, on_stream=log.stream)
+
+    try:
+        assert running.result.result(timeout=20) is Ending.FINISHED
+    finally:
+        running.stop.set()
+    assert log.servers == ["good"]
