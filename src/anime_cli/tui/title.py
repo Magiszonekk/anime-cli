@@ -53,8 +53,9 @@ class TitleScreen(Screen[None]):
         Binding("escape", "back", "Back"),
         Binding("r", "reload", "Refresh", show=False),
         # The arrows and j and k belong to the list, so they only get here when it is hidden.
-        Binding("J,down,j,pagedown", "scroll_about(1)", "Scroll description down", show=False),
-        Binding("K,up,k,pageup", "scroll_about(-1)", "Scroll description up", show=False),
+        # The action is not called scroll_..., the window under ? would leave it out then.
+        Binding("J,down,j,pagedown", "about(1)", "Scroll description down", show=False),
+        Binding("K,up,k,pageup", "about(-1)", "Scroll description up", show=False),
     ]
     DEFAULT_CSS = """
     TitleScreen {
@@ -161,7 +162,7 @@ class TitleScreen(Screen[None]):
                 return not (wide or info or empty)
             case "episodes":
                 return info and not empty
-            case "scroll_about":
+            case "about":
                 return wide or info or empty
             case "audio":
                 if parameters[0] == self.audio or (empty and self._upcoming()):
@@ -185,7 +186,7 @@ class TitleScreen(Screen[None]):
         self.remove_class("-info")
         self._arrange()
 
-    def action_scroll_about(self, direction: int) -> None:
+    def action_about(self, direction: int) -> None:
         self._about.scroll_text(direction)
 
     def action_audio(self, audio: str) -> None:

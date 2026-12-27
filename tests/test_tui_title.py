@@ -614,8 +614,26 @@ async def test_capital_j_and_k_scroll_the_description(world, monkeypatch, size):
             await pilot.press("i")
 
         await pilot.press("J", "K")
-
         assert scrolled == [1, -1]
+
+        await pilot.press("question_mark")
+        await wait_for(pilot, "Scroll description down")
+        assert "Scroll description up" in screen_text(pilot.app)
+
+
+async def test_the_arrows_scroll_a_description_that_is_alone_on_the_screen(world, monkeypatch):
+    scrolled = []
+    monkeypatch.setattr(About, "scroll_text", lambda about, direction: scrolled.append(direction))
+    async with world.start().run_test(size=NARROW) as pilot:
+        await opened(pilot)
+        await pilot.press("down", "up")
+        assert scrolled == []  # they move the cursor
+        await pilot.press("i")
+
+        await pilot.press("down", "up", "j", "k")
+
+        assert scrolled == [1, -1, 1, -1]
+        assert on(pilot.app) == 1
 
 
 # Without episodes
