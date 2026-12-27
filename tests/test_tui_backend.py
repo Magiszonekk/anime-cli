@@ -180,7 +180,7 @@ def in_thread(call, *args):
 
 
 def play_to_the_end(session, number, monkeypatch):
-    def play(streams, title, start, on_progress, on_stream):
+    def play(streams, title, start, on_progress, on_stream, **kwargs):
         on_progress(LENGTH, LENGTH)
         return player.Ending.FINISHED
 
