@@ -1,7 +1,11 @@
 """Decisions about the user's MyAnimeList list, and sending progress to it."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Lock
+
 import pytest
 
+from anime_cli import tracker as tracker_module
 from anime_cli.history import History, Progress
 from anime_cli.mal import ListState, ListStatus, LoginRequired, MalError, Rejected
 from anime_cli.models import Anime
@@ -82,19 +86,56 @@ def test_latest(here, watched_up_to, status, episode):
         assert last.finished
 
 
+class Gate:
+    """Holds a thread in the middle of a request until the test lets it go on."""
+
+    def __init__(self):
+        self.reached, self.opened = Event(), Event()
+
+    def __call__(self):
+        self.reached.set()
+        assert self.opened.wait(5)
+
+
+class WatchedLock:
+    """A lock that tells when a thread has to wait for it."""
+
+    def __init__(self):
+        self.lock, self.waited_for = Lock(), Event()
+
+    def __enter__(self):
+        if not self.lock.acquire(blocking=False):
+            self.waited_for.set()
+            self.lock.acquire()
+
+    def __exit__(self, *exc_info):
+        self.lock.release()
+
+
 class FakeAccount:
     def __init__(self):
         self.lists = {}
         self.errors = {}
         self.requests = 0
+        self.updates = []  # the counts in the order they were written
+        self.gate = None  # holds back the next answer about a title
+        self.update_gate = None
 
     def progress(self, mal_id):
         self.requests += 1
+        status = self.lists.get(mal_id)
+        if gate := self.gate:
+            self.gate = None
+            gate()
         if error := self.errors.get(mal_id):
             raise error
-        return self.lists.get(mal_id), 28
+        return status, 28
 
     def update(self, mal_id, changes):
+        if gate := self.update_gate:
+            self.update_gate = None
+            gate()
+        self.updates.append(changes["num_watched_episodes"])
         status = listed(changes["status"], changes["num_watched_episodes"])
         self.lists[mal_id] = status
         return status
@@ -199,3 +240,114 @@ def test_without_an_account_nothing_happens(history, messages):
     assert tracker.titles() == []
     assert messages == []
     assert history.unsent() == [(FRIEREN, 1)]
+
+
+def test_overlapping_sends_never_lower_the_count(history, account, messages, monkeypatch):
+    lock = WatchedLock()
+    monkeypatch.setattr(tracker_module, "Lock", lambda: lock)
+    tracker = Tracker(history, account, messages.append)
+    account.lists[52991] = listed("watching", 5)
+    history.record(FRIEREN, 6, LENGTH, LENGTH)
+    account.gate = gate = Gate()
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(tracker.send)
+        assert gate.reached.wait(5)  # it has read 5 and is going to write 6
+        history.record(FRIEREN, 7, LENGTH, LENGTH)
+        second = pool.submit(tracker.send)
+        second.add_done_callback(lambda _: lock.waited_for.set())  # it did not wait at all
+        assert lock.waited_for.wait(5)
+        gate.opened.set()
+
+    assert first.result() and second.result()
+    assert account.updates == [6, 7]
+    assert history.unsent() == []
+
+
+@pytest.mark.parametrize(
+    "error", [None, MalError("Unreachable."), Rejected("Refused."), LoginRequired()]
+)
+def test_a_switch_during_a_request_leaves_the_rest_to_the_new_account(
+    tracker, history, account, messages, error
+):
+    history.record(FRIEREN, 1, LENGTH, LENGTH)
+    history.record(BLEACH, 7, LENGTH, LENGTH)
+    if error:
+        account.errors[52991] = error
+    account.gate = gate = Gate()
+    new = FakeAccount()
+    with ThreadPoolExecutor() as pool:
+        sending = pool.submit(tracker.send)
+        assert gate.reached.wait(5)
+        tracker.switch(new)  # does not wait for the request
+        gate.opened.set()
+
+    assert not sending.result()
+    assert (account.requests, account.updates) == (1, [])
+    assert messages == []  # nothing about the account that was left
+    assert tracker.refusal is None
+    assert tracker.send()
+    assert new.updates == [1, 7]
+
+
+def test_an_episode_written_during_a_switch_is_sent_to_the_new_account_too(
+    tracker, history, account, messages
+):
+    history.record(FRIEREN, 1, LENGTH, LENGTH)
+    account.update_gate = gate = Gate()
+    new = FakeAccount()
+    with ThreadPoolExecutor() as pool:
+        sending = pool.submit(tracker.send)
+        assert gate.reached.wait(5)
+        tracker.switch(new)
+        gate.opened.set()
+
+    assert not sending.result()
+    assert account.updates == [1]
+    assert messages == []
+    assert history.unsent() == [(FRIEREN, 1)]
+    assert tracker.send()
+    assert new.updates == [1]
+
+
+def test_nothing_is_sent_after_a_switch_to_no_account(tracker, history, account):
+    tracker.switch(None)
+    history.record(FRIEREN, 1, LENGTH, LENGTH)
+
+    assert not tracker.send()
+    assert tracker.status(FRIEREN) is None
+    assert account.requests == 0
+    assert history.unsent() == [(FRIEREN, 1)]
+
+
+def test_an_expired_login_does_not_carry_over_to_the_next(tracker, history, account):
+    account.errors[52991] = LoginRequired()
+    history.record(FRIEREN, 1, LENGTH, LENGTH)
+    assert not tracker.send()
+    assert isinstance(tracker.refusal, LoginRequired)
+
+    new = FakeAccount()
+    tracker.switch(new)
+    assert tracker.refusal is None
+    assert tracker.send()
+    assert new.updates == [1]
+
+
+def test_status_of_an_account_that_was_left_meanwhile_is_not_used(tracker, account):
+    account.lists[52991] = listed("watching", 5)
+    account.gate = gate = Gate()
+    with ThreadPoolExecutor() as pool:
+        asking = pool.submit(tracker.status, FRIEREN)
+        assert gate.reached.wait(5)
+        tracker.switch(None)
+        gate.opened.set()
+
+    assert asking.result() is None
+
+
+def test_a_refused_title_does_not_hide_the_status_of_others(tracker, account, messages):
+    account.errors[52991] = Rejected("MyAnimeList refused the request (HTTP 404).")
+    account.lists[269] = listed("watching", 7)
+
+    assert tracker.status(FRIEREN) is None
+    assert tracker.status(BLEACH) == account.lists[269]
+    assert messages == ["MyAnimeList refused the request (HTTP 404)."]
