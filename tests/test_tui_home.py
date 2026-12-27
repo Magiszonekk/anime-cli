@@ -11,7 +11,7 @@ import pytest
 from fakes import FRIEREN, FRIEREN_2, LENGTH, Today, on_mal, watched
 from textual.geometry import Region
 from textual.screen import Screen
-from textual.widgets import Input
+from textual.widgets import Input, Static
 from textual.widgets._footer import FooterKey
 from textual.widgets._toast import Toast
 from tui_fakes import screen_text, until, wait_for
@@ -159,6 +159,11 @@ def focus(app):
     if isinstance(app.focused, Input):
         return "field" if app.focused.id == "search" else "filter"
     return "list" if app.focused and isinstance(app.focused.parent, Browser) else app.focused
+
+
+def described(app):
+    """The text of the description, whatever its line breaks on the screen."""
+    return str(app.screen.query_one(About).query_one(Static).render())
 
 
 def toasts(app):
@@ -503,7 +508,7 @@ async def test_an_old_failure_of_new_does_not_outlast_the_account(world):
     async with running(world) as (pilot, app):
         world.mal.error = MalError("Could not reach MyAnimeList: timed out.")
         await pilot.press("2")
-        await shows(pilot, "r tries again.")
+        await shows(pilot, "Press r to try again.")
         world.mal.error = None
         world.mal.logged_in = False
         app.account_changed()
@@ -647,7 +652,7 @@ async def test_what_was_missing_is_loaded_once_it_is_there(world):
     world.client_id = None
     async with running(world) as (pilot, app):
         await pilot.press("3")
-        await shows(pilot, "need a MyAnimeList Client ID. Press a to enter one.")
+        await shows(pilot, "need a valid MyAnimeList Client ID. Press a to enter one.")
         world.client_id = "id"
         app.account_changed()
         await shows(pilot, "8.91")
@@ -767,7 +772,9 @@ async def test_an_empty_list_says_why_and_which_key_helps(world):
         await pilot.press("2")
         assert sentence(app) == "New episodes come from your MyAnimeList list. Press a to log in."
         await pilot.press("3")
-        assert sentence(app) == "Seasons need a MyAnimeList Client ID. Press a to enter one."
+        assert sentence(app) == (
+            "Seasons need a valid MyAnimeList Client ID. Press a to enter one."
+        )
         await pilot.press("4")
         assert sentence(app) == "Your lists are on MyAnimeList. Press a to log in."
 
@@ -776,7 +783,7 @@ async def test_an_account_with_nothing_to_show_says_so(world):
     on_list(world)
     async with running(world) as (pilot, app):
         await pilot.press("2")
-        await shows(pilot, "No new episodes of the shows you are watching. r looks again.")
+        await shows(pilot, "No new episodes of the shows you are watching. Press r to look again.")
         await pilot.press("3")
         await shows(pilot, "No shows are listed for Fall 2026. ← → show other seasons.")
         await pilot.press("4")
@@ -791,18 +798,18 @@ async def test_what_cannot_be_reached_is_named_and_r_tries_again(world):
     world.mal.error = MalError("Could not reach MyAnimeList: timed out.")
     async with running(world) as (pilot, app):
         await pilot.press("4")
-        assert sentence(app) == "Your MyAnimeList list has not been loaded. r tries again."
+        assert sentence(app) == "Your MyAnimeList list has not been loaded. Press r to try again."
         await pilot.press("3")
-        await shows(pilot, "Could not reach MyAnimeList: timed out. r tries again.")
+        await shows(pilot, "Could not reach MyAnimeList: timed out. Press r to try again.")
         world.mal.error = None
         await pilot.press("r")
         await shows(pilot, "8.91")
 
         world.site.error = ProviderUnavailable("Could not reach the site: refused")
         await search(pilot, "frieren")
-        await shows(pilot, "Could not reach the site: refused. r tries again.")
+        await shows(pilot, "Could not reach the site: refused. Press r to try again.")
         await pilot.press("escape")  # back in the field, where r is a letter
-        await shows(pilot, "Could not reach the site: refused. enter tries again.")
+        await shows(pilot, "Could not reach the site: refused. Press enter to try again.")
         world.site.error = None
         await pilot.press("enter")
         await shows(pilot, "4 ep.")
@@ -812,7 +819,7 @@ async def test_a_failed_reload_keeps_the_rows_and_says_why(world):
     seasons(world)
     airing(world)
     unreachable = "Could not reach MyAnimeList: timed out."
-    said = f"{unreachable} r tries again."
+    said = f"{unreachable} Press r to try again."
     async with running(world) as (pilot, app):
         await pilot.press("3")
         await shows(pilot, "8.91")
@@ -843,7 +850,7 @@ async def test_a_failed_reload_keeps_the_rows_and_says_why(world):
         await shows(pilot, "4 ep.")
         world.site.error = ProviderUnavailable("The site is down.")
         await pilot.press("r")
-        await until(pilot, lambda: "The site is down. r tries again." in toasts(app))
+        await until(pilot, lambda: "The site is down. Press r to try again." in toasts(app))
         assert titles(app) == ["Frieren"]
 
 
@@ -867,7 +874,7 @@ async def test_an_expired_login_keeps_the_lists_and_r_says_what_to_do(world):
         await pilot.press("2")
         await shows(pilot, "episodes")
         world.mal.error = LoginRequired()
-        hint = "MyAnimeList wants you to log in. Press a to do that."
+        hint = "MyAnimeList wants you to log in again. Press a to do it."
         for _ in range(2):  # the first finds out, the second knows
             app.clear_notifications()
             await pilot.press("r")
@@ -877,11 +884,33 @@ async def test_an_expired_login_keeps_the_lists_and_r_says_what_to_do(world):
         await pilot.press("1")
         app.clear_notifications()
         await pilot.press("r")
-        said = "Your list cannot be updated. Press a to check your MyAnimeList login."
-        await until(pilot, lambda: said in toasts(app))
+        await until(pilot, lambda: hint in toasts(app))
         assert "Frieren" in titles(app)
         await pilot.press("2")
         assert titles(app) == ["Frieren", "The Apothecary Diaries"]
+
+
+async def test_new_names_an_expired_login_like_the_other_screens(world):
+    airing(world)
+    async with running(world) as (pilot, _):
+        world.mal.error = LoginRequired()
+        await pilot.press("2")
+        await shows(pilot, "MyAnimeList wants you to log in again. Press a to do it.")
+
+
+async def test_r_says_that_a_refused_client_id_stands_in_the_way_of_the_list(world):
+    on_list(world, on_mal(FRIEREN, listed=watched("watching", 1)))
+    async with running(world) as (pilot, app):
+        world.mal.error = InvalidClientId("MyAnimeList does not accept the Client ID.")
+        await pilot.press("r")  # this finds it out
+        await until(pilot, lambda: toasts(app))
+        app.clear_notifications()
+
+        await pilot.press("r")
+
+        said = "Your list needs a valid MyAnimeList Client ID. Press a to enter one."
+        await until(pilot, lambda: said in toasts(app))
+        assert titles(app) == ["Frieren"]
 
 
 # The description and the footer
@@ -907,6 +936,33 @@ async def test_the_description_stands_beside_the_list_only_in_a_wide_window(worl
         assert about.shown is None
 
 
+@pytest.mark.parametrize("key", ["1", "2", "3", "4", "5"])
+async def test_r_asks_again_for_a_description_that_could_not_be_loaded(world, key):
+    airing(world)
+    seasons(world)
+    world.mal.listed[OSHI.mal_id] = on_mal(OSHI, listed=watched("plan_to_watch", 0))
+    broken, describe = [True], world.mal.details
+
+    def details(mal_id):
+        if broken:
+            raise MalError("Could not reach MyAnimeList: timed out.")
+        return describe(mal_id)
+
+    world.mal.details = details
+    async with running(world, WIDE) as (pilot, app):
+        if key == "5":
+            await search(pilot, "frieren")
+            await shows(pilot, "4 ep.")
+        else:
+            await pilot.press(key)
+        await until(pilot, lambda: "Press r to try again." in described(app))
+        broken.clear()
+
+        await pilot.press("r")
+
+        await until(pilot, lambda: world.mal.synopsis in described(app))
+
+
 async def test_the_footer_fits_80_columns(world):
     viewed(world, FRIEREN, 1, 754)
     async with running(world) as (pilot, app):
@@ -918,11 +974,7 @@ async def test_the_footer_fits_80_columns(world):
             shown = (key for key in app.screen.query(FooterKey) if key.region.area)
             return sorted(shown, key=lambda key: key.region.x)
 
-        def names():
-            return {key.key for key in keys()}
-
-        wanted = {"enter", "slash", "p", "r", "x", "a", "question_mark"}
-        await until(pilot, lambda: wanted <= names(), "the footer")
-        assert not names() & {"1", "tab", "left", "J"}
+        wanted = ["enter", "slash", "escape", "p", "r", "x", "a", "question_mark"]
+        await until(pilot, lambda: [key.key for key in keys()] == wanted, "the footer")
         assert all(one.region.right <= other.region.x for one, other in pairwise(keys()))
         assert keys()[-1].region.right <= 80

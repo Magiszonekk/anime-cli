@@ -31,6 +31,7 @@ from anime_cli.tui.home_panes import (
     SearchPane,
     SeasonPane,
     UnfinishedPane,
+    lost_access,
 )
 from anime_cli.tui.playback import PlaybackBar, Playing, same_title
 
@@ -90,7 +91,6 @@ class HomeScreen(Screen[None]):
     #about {
         display: none;
         width: 1fr;
-        padding-left: 1;
         border-left: solid $foreground 20%;
 
         &:ansi { border-left: solid $foreground; }
@@ -181,10 +181,7 @@ class HomeScreen(Screen[None]):
             self._unfinished.update()
             self._lists.update()
         elif any(title.status for title in backend.titles()):  # still shown from before
-            self.app.notify(
-                "Your list cannot be updated. Press a to check your MyAnimeList login.",
-                severity="error",
-            )
+            self.app.notify(lost_access(backend.access), severity="error")
         self.app.load_list()
 
     def titles_loaded(self) -> None:
