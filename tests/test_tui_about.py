@@ -354,6 +354,8 @@ async def test_an_error_from_before_the_client_id_was_changed_does_not_stay(worl
     app = world.start()
     async with app.run_test(size=(80, 24)) as pilot:
         about = await open_about(pilot)
+        await until(pilot, lambda: app._list_job is None)  # the news of the start is out
+        await pilot.pause()
         changes = []
         app.titles_changed.subscribe(about, changes.append)
         about.show(FRIEREN)
