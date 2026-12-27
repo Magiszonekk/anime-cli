@@ -454,6 +454,7 @@ async def test_the_episodes_stay_while_the_dub_is_loading(world):
         await wait_for(pilot, "↻")
         assert "Part 3" in screen_text(pilot.app)
         assert "English dub" not in screen_text(pilot.app)
+        await pilot.press("d")  # changes nothing while the dub is on its way
         world.site.responds.set()
         await wait_for(pilot, "English dub")
         assert "↻" not in screen_text(pilot.app)
@@ -505,6 +506,9 @@ async def test_a_screen_for_a_missing_dub_leads_to_the_subtitles(world):
         await wait_for(pilot, "Part 3")
         assert "English dub" not in screen_text(pilot.app)
         assert on(pilot.app) == 1
+        await until(pilot, lambda: pilot.app.screen.focused is not None)
+        await pilot.press("down")
+        assert on(pilot.app) == 2
 
 
 # The description

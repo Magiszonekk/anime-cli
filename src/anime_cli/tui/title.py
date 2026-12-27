@@ -166,8 +166,9 @@ class TitleScreen(Screen[None]):
             case "audio":
                 if parameters[0] == self.audio:
                     return False
-                # Grey until the first load has ended, there is nothing to switch yet.
-                return True if self._sessions or self._error else None
+                # Grey while a switch is under way, and until the first load has ended.
+                ready = self._wanted is None and (self._sessions or self._error)
+                return True if ready else None
         return True
 
     def action_back(self) -> None:
@@ -189,14 +190,14 @@ class TitleScreen(Screen[None]):
 
     def action_audio(self, audio: str) -> None:
         other = Audio(audio)
-        if self._wanted is not None:
-            return
         if other in self._sessions:
             self.audio = other
             self._show()
             return
         self._wanted = other
-        if other not in self._jobs:
+        if other in self._jobs:  # still being reloaded since it was left
+            self._show()
+        else:
             self._load(other)
 
     def action_reload(self) -> None:
