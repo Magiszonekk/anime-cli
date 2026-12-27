@@ -259,7 +259,11 @@ def test_details_of_an_unknown_title_are_rejected():
             InvalidClientId,
             "does not accept the Client ID",
         ),
-        (httpx.Response(401, json={"error": "invalid_token"}), LoginRequired, "anime login"),
+        (
+            httpx.Response(401, json={"error": "invalid_token"}),
+            LoginRequired,
+            r"wants you to log in again\.$",
+        ),
         (httpx.Response(404, json={"message": "", "error": "not_found"}), Rejected, "HTTP 404"),
         (httpx.Response(403, json={"message": "", "error": "forbidden"}), MalError, "HTTP 403"),
         (httpx.Response(200, text="<html>Maintenance</html>"), MalError, "unexpected way"),

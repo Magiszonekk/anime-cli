@@ -25,6 +25,7 @@ from anime_cli.history import History
 from anime_cli.mal import (
     Airing,
     InvalidClientId,
+    LoginRequired,
     MalError,
 )
 from anime_cli.player import Ending, PlayerError
@@ -378,7 +379,9 @@ def test_season_title_is_not_confused_with_a_namesake(site, viewer, mal, capsys)
     mal.titles = [on_mal(FRIEREN)]
 
     assert main(["season"]) == 1
-    assert 'Could not find "Frieren" on fake' in capsys.readouterr().err
+    assert capsys.readouterr().err == (
+        'anime: Could not find "Frieren" on fake. To look for it yourself: anime search <title>\n'
+    )
     assert viewer.titles == []
 
 
@@ -523,6 +526,22 @@ def test_other_lists_come_from_mal(menu, mal, capsys):
     assert "This list is empty" in capsys.readouterr().out
 
 
+def test_a_login_that_ran_out_names_the_command(viewer, mal, capsys):
+    mal.logged_in = True
+    mal.error = LoginRequired()
+    viewer.stops = [LENGTH, LENGTH]
+    expired = "MyAnimeList wants you to log in again: anime login"
+
+    assert main(["season"]) == 1
+    assert capsys.readouterr().err == f"anime: {expired}\n"
+
+    assert main(["search", "frieren", "-e", "3"]) == 0  # asks about the title first
+    assert f"{expired}\n" in capsys.readouterr().out
+
+    assert main(["sync"]) == 1  # there is something to send now
+    assert capsys.readouterr().out == f"{expired} Your progress is saved and will be sent later.\n"
+
+
 @pytest.mark.parametrize("command", [["list", "planned"], ["new"], ["sync"]])
 def test_commands_that_need_an_account_say_so(command, capsys):
     assert main(command) == 1
@@ -556,6 +575,17 @@ def test_new_says_when_there_is_nothing(site, mal, capsys):
     site.error = ProviderUnavailable("The site does not respond.")
     assert main(["new"]) == 1
     assert capsys.readouterr().err == "The site does not respond.\n"
+
+
+def test_new_says_how_to_look_for_a_title_that_the_site_does_not_have(site, mal, capsys):
+    mal.logged_in = True
+    mal.listed = {52991: on_mal(FRIEREN, listed=watched("watching", 2))}
+    site.titles = []
+
+    assert main(["new"]) == 1
+    assert capsys.readouterr().err == (
+        'Could not find "Frieren" on fake. To look for it yourself: anime search <title>\n'
+    )
 
 
 def test_logout(mal):

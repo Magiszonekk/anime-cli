@@ -20,7 +20,7 @@ from textual.widgets._footer import FooterKey
 from textual.widgets._toast import Toast
 
 from anime_cli.history import Progress
-from anime_cli.mal import MalError
+from anime_cli.mal import InvalidClientId, LoginRequired, MalError
 from anime_cli.models import Audio, Episode
 from anime_cli.tui import app as tui
 from anime_cli.tui import background
@@ -248,6 +248,30 @@ async def test_a_list_that_cannot_be_loaded_is_reported_and_still_published():
 
         assert toasts(app) == ["Could not reach MyAnimeList."]
         assert app.screen.query_one(Toast).has_class("-error")
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (LoginRequired(), "MyAnimeList wants you to log in again. Press a to do it."),
+        (
+            InvalidClientId("MyAnimeList does not accept the Client ID."),
+            "MyAnimeList does not accept the Client ID. Press a to enter another one.",
+        ),
+    ],
+    ids=["login that ran out", "refused Client ID"],
+)
+@pytest.mark.anyio
+async def test_what_the_account_window_can_fix_names_its_key(error, message):
+    app = make_app()
+    async with app.run_test(notifications=True) as pilot:
+        await listen(pilot)
+        app.backend.error = error
+
+        app.load_list()
+        await until(pilot, lambda: toasts(app))
+
+        assert toasts(app) == [message]
 
 
 @pytest.mark.anyio

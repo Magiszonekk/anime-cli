@@ -2,14 +2,16 @@
 
 import threading
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 from fakes import FRIEREN, LENGTH, FakePlayer, FakeSite, watched
 
 from anime_cli import player
 from anime_cli.history import History
+from anime_cli.models import Audio
 from anime_cli.player import PlayerError
-from anime_cli.session import Session
+from anime_cli.session import Session, TitleNotFound, open_title
 
 
 class Tracker:
@@ -52,6 +54,15 @@ def tracker():
 @pytest.fixture
 def session(site, history, tracker):
     return Session(site, history, tracker, FRIEREN)
+
+
+def test_a_title_that_the_site_does_not_have_is_reported_without_a_command(site):
+    elsewhere = replace(FRIEREN, provider="myanimelist", mal_id=1)
+
+    with pytest.raises(TitleNotFound) as caught:
+        open_title(site, elsewhere, Audio.SUB)
+
+    assert str(caught.value) == 'Could not find "Frieren" on fake.'
 
 
 def test_no_player_opens_when_the_end_is_asked_for_during_the_lookup(session, site, viewer):

@@ -44,9 +44,12 @@ class Tracker:
         history: History,
         account: MyAnimeList | None,
         report: Callable[[str], None] = print,
+        describe: Callable[[MalError], str] = str,
     ) -> None:
+        """``describe`` turns an error into what is reported, to add what can be done about it."""
         self._history = history
         self._report = report
+        self._describe = describe
         self._login = _Login(account)
         # Held from reading a count until the new one is written, or an older count could be
         # written last. One lock for all logins, a new one can be the same account again.
@@ -83,7 +86,7 @@ class Tracker:
         try:
             status = login.account.progress(anime.mal_id)[0]
         except MalError as error:
-            self._fail(login, error, str(error))
+            self._fail(login, error, self._describe(error))
             return None
         return status if login is self._login else None
 
@@ -104,10 +107,12 @@ class Tracker:
                     self._send(login, anime.mal_id, title, episode)
                 except Rejected as error:
                     # Repeating it would not help, but the next episode will be a new attempt.
-                    self._tell(login, f"{title}, episode {episode:g}: {error}")
+                    self._tell(login, f"{title}, episode {episode:g}: {self._describe(error)}")
                 except MalError as error:
-                    message = f"{error} Your progress is saved and will be sent later."
-                    self._fail(login, error, message)
+                    reason = self._describe(error)
+                    self._fail(
+                        login, error, f"{reason} Your progress is saved and will be sent later."
+                    )
                     return False
                 if login is not self._login:
                     return False  # logged out or in meanwhile, the rest waits for the next send

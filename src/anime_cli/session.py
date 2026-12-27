@@ -15,6 +15,10 @@ from anime_cli.tracker import Tracker, latest
 SAVE_INTERVAL = 5.0  # seconds between saves, the most that a crash can cost
 
 
+class TitleNotFound(NotFound):
+    """No title on the video site could be recognised as the wanted one."""
+
+
 class Session:
     def __init__(
         self,
@@ -161,10 +165,7 @@ def open_title(provider: Provider, anime: Anime, audio: Audio) -> tuple[Anime, l
     else:
         found = _find(provider, anime)
         if found is None:
-            raise NotFound(
-                f'Could not find "{printable(anime.title)}" on {provider.name}. '
-                "To look for it yourself: anime search <title>"
-            )
+            raise TitleNotFound(f'Could not find "{printable(anime.title)}" on {provider.name}.')
     return found, provider.episodes(found, audio)
 
 

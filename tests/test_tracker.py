@@ -222,6 +222,18 @@ def test_expired_login_is_reported_once(tracker, history, account, messages):
     assert history.unsent() == [(FRIEREN, 1)]
 
 
+@pytest.mark.parametrize("error", [MalError("Unreachable."), Rejected("Refused."), LoginRequired()])
+def test_reports_say_what_the_interface_adds_to_an_error(history, account, messages, error):
+    tracker = Tracker(history, account, messages.append, lambda error: f"{error} Do this.")
+    account.errors[52991] = error
+    history.record(FRIEREN, 1, LENGTH, LENGTH)
+
+    tracker.status(FRIEREN)
+    tracker.send()
+
+    assert messages and all(f"{error} Do this." in message for message in messages)
+
+
 def test_title_without_an_entry_stays_unsent(tracker, history, account):
     history.record(NO_ID, 1, LENGTH, LENGTH)
 

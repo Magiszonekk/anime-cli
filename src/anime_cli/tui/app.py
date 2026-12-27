@@ -37,6 +37,7 @@ from textual.widget import Widget
 from textual.widgets import DataTable, Label, Static
 
 from anime_cli.history import History
+from anime_cli.mal import InvalidClientId, LoginRequired
 from anime_cli.models import Anime, Audio
 from anime_cli.providers import Provider, default_provider
 from anime_cli.text import printable
@@ -272,7 +273,12 @@ class AnimeApp(App[None]):
         self.titles_changed.publish(None)
 
     def _list_failed(self, error: Exception) -> None:
-        self.notify(str(error), severity="error")
+        message = str(error)
+        if isinstance(error, LoginRequired):
+            message += " Press a to do it."
+        elif isinstance(error, InvalidClientId):
+            message += " Press a to enter another one."
+        self.notify(message, severity="error")
         self._list_loaded(None)
 
     def _playback_changed(self, playing: Playing | None) -> None:

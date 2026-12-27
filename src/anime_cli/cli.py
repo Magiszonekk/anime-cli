@@ -22,12 +22,12 @@ from anime_cli.describe import (
 from anime_cli.history import History, HistoryError
 from anime_cli.library import combine, find_new_episodes
 from anime_cli.login import is_logged_in, log_in, log_out, open_account
-from anime_cli.mal import Airing, InvalidClientId, ListState, MalError, season_at
+from anime_cli.mal import Airing, InvalidClientId, ListState, LoginRequired, MalError, season_at
 from anime_cli.menu import MenuError, choose
 from anime_cli.models import Audio, Episode, Stream
 from anime_cli.player import PlayerError
 from anime_cli.providers import ProviderError, default_provider
-from anime_cli.session import Session
+from anime_cli.session import Session, TitleNotFound
 from anime_cli.text import clock, printable
 from anime_cli.tracker import Tracker
 
@@ -57,10 +57,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"anime: {error} {hint}", file=sys.stderr)
         return 1
     except (HistoryError, MalError, MenuError, PlayerError, ProviderError) as error:
-        print(f"anime: {error}", file=sys.stderr)
+        print(f"anime: {_explain(error)}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130
+
+
+def _explain(error: Exception) -> str:
+    """What is wrong, and which command helps where one does."""
+    if isinstance(error, LoginRequired) and error.expired:
+        return f"{str(error).removesuffix('.')}: anime login"
+    if isinstance(error, TitleNotFound):
+        return f"{error} To look for it yourself: anime search <title>"
+    return str(error)
 
 
 def height(text: str) -> int:
@@ -145,7 +154,7 @@ def _parser() -> argparse.ArgumentParser:
 def _tracking(history: History, required: bool = False) -> Iterator[Tracker]:
     """Open the user's account, if they have one, and send what is left from last time."""
     with open_account() if required or is_logged_in() else nullcontext() as account:
-        tracker = Tracker(history, account)
+        tracker = Tracker(history, account, describe=_explain)
         tracker.send()
         yield tracker
 
@@ -203,7 +212,7 @@ def _new(args: argparse.Namespace, history: History) -> int:
             followed = [replace(title, audio=Audio.DUB) for title in followed]
         print(f"Looking for new episodes, shows to check: {len(followed)}")
         found, errors = find_new_episodes(provider, followed)
-        for message in dict.fromkeys(str(error) for error in errors):
+        for message in dict.fromkeys(map(_explain, errors)):
             print(message, file=sys.stderr)
         if len(errors) == len(followed):
             return 1
@@ -248,7 +257,7 @@ def _list(args: argparse.Namespace, history: History) -> int:
         except MalError as error:
             if state is not None:
                 raise
-            print(f"Only showing what was watched here. {error}", file=sys.stderr)
+            print(f"Only showing what was watched here. {_explain(error)}", file=sys.stderr)
             listed = []
         titles = combine(history.entries(), listed)
         if state is None:
@@ -288,7 +297,7 @@ def _login(args: argparse.Namespace, history: History) -> int:
     log_in()
     with open_account() as account:
         print(f"Logged in as {printable(account.user_name())}.")
-        Tracker(history, account).send()
+        Tracker(history, account, describe=_explain).send()
     return 0
 
 
@@ -300,7 +309,7 @@ def _logout(args: argparse.Namespace, history: History) -> int:
 
 def _sync(args: argparse.Namespace, history: History) -> int:
     with open_account() as account:
-        if not Tracker(history, account).send():
+        if not Tracker(history, account, describe=_explain).send():
             return 1
     for anime, _ in history.unsent():
         title = printable(anime.title)

@@ -22,7 +22,10 @@ TITLE_FIELDS = (
 
 
 class MalError(Exception):
-    """MyAnimeList cannot be used. The message is shown to the user."""
+    """MyAnimeList cannot be used. The message is shown to the user.
+
+    It says what is wrong. What to do about it depends on the interface, which adds that.
+    """
 
 
 class InvalidClientId(MalError):
@@ -32,8 +35,9 @@ class InvalidClientId(MalError):
 class LoginRequired(MalError):
     """There is no login, or MyAnimeList does not accept it any more."""
 
-    def __init__(self, message: str = "MyAnimeList wants you to log in again: anime login") -> None:
-        super().__init__(message)
+    def __init__(self, message: str | None = None) -> None:
+        self.expired = message is None  # there was a login, and it is no good any more
+        super().__init__(message or "MyAnimeList wants you to log in again.")
 
 
 class Rejected(MalError):
