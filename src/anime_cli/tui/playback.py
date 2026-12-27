@@ -109,16 +109,15 @@ class Playback:
     def play_next(self, anime: Anime, audio: Audio) -> None:
         """Look a title up and play what ``anime continue`` would play.
 
-        Closes what is playing at once. Does nothing while this very title is playing or being
-        looked up, unless its episode has been watched far enough to count as finished. Tells
-        the user when there is nothing left to watch.
+        Closes what is playing at once. While this very title is playing or being looked up it
+        does nothing, until the episode has been watched far enough to count as finished, and it
+        keeps the audio that plays. Tells the user when there is nothing left to watch.
         """
         current = self._request
-        if current is not None and not current.over and current.audio == audio:
+        if current is not None and not current.over and same_title(current.playing.anime, anime):
+            audio = current.audio
             now = current.playing
-            if same_title(now.anime, anime) and (
-                now.position is None or not is_finished(now.position, now.duration)
-            ):
+            if now.position is None or not is_finished(now.position, now.duration):
                 return
         request = _Request(Playing(anime, audio=audio), audio)
         self._switch_to(request)

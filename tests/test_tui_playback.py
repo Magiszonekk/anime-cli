@@ -445,6 +445,30 @@ async def test_play_next_leaves_the_title_that_is_playing_alone(app, backend, se
 
 
 @pytest.mark.anyio
+async def test_play_next_keeps_the_audio_of_what_is_playing(app, backend, viewer):
+    """The list may still say subtitles about a title that now plays dubbed."""
+    dub = backend.open(FRIEREN, Audio.DUB)
+    async with app.run_test():
+        play(app, dub, 1)
+        first = await viewer.video()
+        first.move(600)
+        await until(lambda: app.playback.playing.position == 600)
+
+        app.playback.play_next(FRIEREN, Audio.SUB)
+
+        assert app.playback.playing.position == 600  # nothing else has been asked for
+
+        first.move(LENGTH - 60)
+        await until(lambda: app.playback.playing.position == LENGTH - 60)
+        app.playback.play_next(FRIEREN, Audio.SUB)
+        second = await viewer.video()
+
+        assert second.title == "Frieren, episode 2"
+        assert app.playback.playing.audio is Audio.DUB
+        assert "/dub/" in viewer.urls[-1][0]
+
+
+@pytest.mark.anyio
 async def test_play_next_moves_on_from_an_episode_that_is_as_good_as_over(
     app, session, viewer, history
 ):
