@@ -11,14 +11,14 @@ from textual.widgets import Footer, Static
 
 from anime_cli.describe import describe_upcoming, facts, out_of, viewing
 from anime_cli.history import Progress
-from anime_cli.mal import Airing, Details, InvalidClientId, ListState, ListStatus
+from anime_cli.mal import Airing, Details, ListState, ListStatus
 from anime_cli.models import Anime, Audio, Episode
 from anime_cli.providers import NotFound
 from anime_cli.session import Session
 from anime_cli.text import printable
 from anime_cli.tui import background
 from anime_cli.tui.about import About
-from anime_cli.tui.backend import Access
+from anime_cli.tui.backend import Access, explain
 from anime_cli.tui.browser import Browser, Row, Tone
 from anime_cli.tui.playback import Ended, PlaybackBar, Playing, same_title
 
@@ -138,8 +138,8 @@ class TitleScreen(Screen[None]):
         self.app.playback.changed.subscribe(self, self._playback_changed)
         self.app.playback.ended.subscribe(self, self._episode_ended)
         self._browser.focus()
-        self._load(self.audio)
         self._describe()
+        self._load(self.audio)
 
     def on_resize(self) -> None:
         self.call_later(self._arrange)  # the classes for the new width are set after this
@@ -237,7 +237,7 @@ class TitleScreen(Screen[None]):
             self._wanted = None
         if switching or self.audio in self._sessions:  # what is on the screen stays
             severity = "warning" if isinstance(error, NotFound) else "error"
-            self.notify(str(error), severity=severity)
+            self.notify(explain(error), severity=severity)
         elif audio is self.audio:
             self._error = error
         self._show()
@@ -250,7 +250,7 @@ class TitleScreen(Screen[None]):
         if session is not None:
             self._browser.show_rows(self._rows(session, status), key)
         elif self._error is not None:
-            self._browser.show_message(_followed(self._error, "Press r to try again."))
+            self._browser.show_message(explain(self._error, "Press r to try again."))
         if self._loading():
             self._browser.show_loading()
         empty = session is None and isinstance(self._error, NotFound)
@@ -330,8 +330,9 @@ class TitleScreen(Screen[None]):
 
     def _describe(self) -> None:
         """Load the description, for About and for the score in the header."""
-        if self.anime.mal_id is None:
-            self._about.show(self.anime)  # there is nothing to load, About says why
+        self._details = self.app.backend.known_details(self.anime)
+        if self._details or self.anime.mal_id is None:
+            self._about.show(self._details or self.anime)  # nothing to load
             return
         self._about.show_message("Loading…")  # given the title, it would ask for itself
         self._describing = background.run(
@@ -349,9 +350,7 @@ class TitleScreen(Screen[None]):
 
     def _describe_failed(self, error: Exception) -> None:
         self._describing = None
-        refused = isinstance(error, InvalidClientId)
-        hint = "Press a to enter another one." if refused else "Press r to try again."
-        self._about.show_message(_followed(error, hint))
+        self._about.show_message(f"No description. {explain(error, 'Press r to try again.')}")
 
     # News from the app
 
@@ -413,10 +412,3 @@ def _on_the_list(status: ListStatus, count: int | None) -> str:
     if status.state is ListState.PLANNED and not status.watched:
         return state
     return f"{state}, {out_of(status.watched, count)}"
-
-
-def _followed(error: Exception, advice: str) -> str:
-    """The message of an error as a sentence, followed by what to do about it."""
-    message = printable(str(error))
-    end = "" if message.endswith((".", "!", "?")) else "."
-    return f"{message}{end} {advice}"

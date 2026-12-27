@@ -7,10 +7,10 @@ from dataclasses import replace
 import pytest
 from fakes import FRIEREN, on_mal, watched
 from textual import events
-from textual.widgets._footer import FooterKey
+from textual.widgets import Footer
 from tui_fakes import screen_text, until, wait_for
 
-from anime_cli.mal import Airing, MalError
+from anime_cli.mal import Airing, InvalidClientId, MalError
 from anime_cli.models import Anime, Audio
 from anime_cli.providers import ProviderUnavailable
 from anime_cli.tui.about import About
@@ -68,12 +68,6 @@ def read(app, widget):
     region = app.screen.query_one(widget).content_region
     strips = app.screen._compositor.render_strips()[region.y : region.bottom]
     return " ".join(" ".join(strip.crop(region.x, region.right).text for strip in strips).split())
-
-
-def key_columns(app):
-    """The columns that the keys of the footer take, without the palette in its corner."""
-    keys = app.screen.query(FooterKey)
-    return sum(key.outer_size.width for key in keys if not key.has_class("-command-palette"))
 
 
 async def keys_are(pilot, present, absent=()):
@@ -224,6 +218,27 @@ async def test_a_description_that_failed_is_asked_for_again_with_r(world):
         await pilot.press("r")
 
         await wait_for(pilot, "score 8.40")
+
+
+async def test_a_description_that_was_read_before_is_there_at_once(world, monkeypatch):
+    async with world.start().run_test(size=WIDE) as pilot:
+        pilot.app.backend.details(FRIEREN)  # as the main screen does
+        monkeypatch.setattr(pilot.app.backend, "details", pytest.fail)  # nothing left to ask
+        world.site.responds.clear()  # it does not wait for the episodes either
+
+        pilot.app.open_title(FRIEREN)
+
+        await wait_for(pilot, "An elf outlives her friends.")
+        await wait_for(pilot, "TV, 2023, 4 ep., airing, score 8.40")
+        world.site.responds.set()
+
+
+async def test_a_refused_client_id_names_the_key_that_mends_it(world):
+    world.mal.error = InvalidClientId("MyAnimeList does not accept the Client ID.")
+    async with world.start().run_test(size=WIDE) as pilot:
+        await opened(pilot)
+
+        await until(pilot, lambda: "Press a to enter another one." in read(pilot.app, About))
 
 
 # The rows
@@ -808,12 +823,14 @@ async def test_the_footer_fits_80_columns_while_an_episode_plays(world):
         await playing(pilot, world)
         await pilot.press("d")  # the longest word that d can have
 
-        await keys_are(pilot, ["enter Play / Filter d Subtitles i Info esc Back x Stop a Account"])
-        assert key_columns(pilot.app) <= 80
+        keys = "enter Play / Filter d Subtitles i Info esc Back x Stop a Account ? Keys"
+        await until(pilot, lambda: footer(pilot.app) == keys)
+        assert pilot.app.screen.query_one(Footer).max_scroll_x == 0  # nothing is beyond the edge
 
-        await pilot.press("slash", "1", "enter")  # "esc End filter" may take the place of Back
-        await pilot.pause()
-        assert key_columns(pilot.app) <= 80
+        await pilot.press("slash", "1", "enter")
+        keys = "enter Play / Filter esc End filter d Subtitles i Info x Stop a Account ? Keys"
+        await until(pilot, lambda: footer(pilot.app) == keys)
+        assert pilot.app.screen.query_one(Footer).max_scroll_x == 0
 
 
 async def test_escape_ends_the_filter_first_and_then_goes_back(world):
