@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from fakes import FRIEREN
+from textual.binding import Binding
 from textual.command import CommandList
 from textual.containers import VerticalScroll
 from textual.screen import ModalScreen, Screen
@@ -24,6 +25,7 @@ from anime_cli.mal import InvalidClientId, LoginRequired, MalError
 from anime_cli.models import Audio, Episode
 from anime_cli.tui import app as tui
 from anime_cli.tui import background
+from anime_cli.tui.backend import Access
 from anime_cli.tui.home import HomeScreen
 from anime_cli.tui.playback import Ended, PlaybackBar, Playing
 from anime_cli.tui.settings import Settings
@@ -64,6 +66,7 @@ class Gate:
 class Backend:
     def __init__(self, history, provider, report):
         self.report = report
+        self.access = Access.PUBLIC
         self.calls = []
         self.error = None
         self.gates = []  # for the next calls of load_list()
@@ -332,6 +335,26 @@ async def test_the_end_of_an_episode_changes_the_titles():
         await until(pilot, lambda: listener.heard == [None])
 
 
+@pytest.mark.parametrize(
+    ("access", "position", "loads"),
+    [(Access.ACCOUNT, 1400, 2), (Access.ACCOUNT, 700, 1), (Access.PUBLIC, 1400, 1)],
+    ids=["finished", "interrupted", "without an account"],
+)
+@pytest.mark.anyio
+async def test_a_finished_episode_loads_the_list_again(access, position, loads):
+    app = make_app()
+    async with app.run_test() as pilot:
+        listener = await listen(pilot)
+        app.backend.access = access
+        progress = Progress(1, position, 1440, watched=position == 1400, updated_at=0)
+
+        app.playback.ended.publish(Ended(FRIEREN, Episode(1), progress))
+        await until(pilot, lambda: listener.heard)
+        await until(pilot, lambda: app._list_job is None)
+
+        assert app.backend.calls.count("load_list") == loads
+
+
 @pytest.mark.anyio
 async def test_a_title_is_opened_on_its_own_screen():
     app = make_app()
@@ -551,6 +574,24 @@ async def test_all_keys_include_those_of_the_focused_widget_and_those_not_in_the
         }
 
 
+class Described(Home):
+    BINDINGS = [Binding("J", "scroll_about(1)", "Scroll description down", show=False)]
+
+    def action_scroll_about(self, direction):
+        pass
+
+
+@pytest.mark.anyio
+async def test_scrolling_that_a_screen_does_itself_is_listed():
+    app = make_app()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(Described())
+
+        await pilot.press("question_mark")
+
+        assert "Scroll description down" in listed_keys(app)["Here"]
+
+
 @pytest.mark.anyio
 async def test_scrolling_that_would_do_nothing_is_not_listed():
     app = make_app()
@@ -741,6 +782,24 @@ async def test_notifications_are_literal_text():
             "[red]\n[b]bold[/b]",
             "[@click=quit]a[/]",
             "two\nlines]52;c;ZXZpbA==",
+        ]
+
+
+@pytest.mark.anyio
+async def test_a_message_that_another_one_already_contains_is_not_shown():
+    app = make_app()
+    async with app.run_test(notifications=True) as pilot:
+        app.notify("Could not reach it. Your progress is saved.")
+        app.notify("Could not reach it.")
+        app.notify("Frieren, 1 of 280")
+        app.notify("Frieren, 1 of 28")  # says something else, although it starts like that one
+        await until(pilot, lambda: len(toasts(app)) >= 3)
+        await pilot.pause()
+
+        assert toasts(app) == [
+            "Could not reach it. Your progress is saved.",
+            "Frieren, 1 of 280",
+            "Frieren, 1 of 28",
         ]
 
 

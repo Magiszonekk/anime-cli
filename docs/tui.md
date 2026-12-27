@@ -72,6 +72,7 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 - mpv ma swoje okno, a na dole każdego ekranu jest pasek z postępem.
 - Naraz gra jeden odcinek. Włączenie innego zamyka poprzedni i zapisuje jego pozycję.
 - `x` zamyka odtwarzacz. Wyjście z programu też go zamyka i zapisuje pozycję.
+- Po obejrzanym odcinku lista z MAL ładuje się jeszcze raz, więc liczby na ekranach są aktualne.
 
 ## Konto MAL
 

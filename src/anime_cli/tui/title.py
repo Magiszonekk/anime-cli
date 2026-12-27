@@ -53,9 +53,8 @@ class TitleScreen(Screen[None]):
         Binding("escape", "back", "Back"),
         Binding("r", "reload", "Refresh", show=False),
         # The arrows and j and k belong to the list, so they only get here when it is hidden.
-        # The action is not called scroll_..., the window under ? would leave it out then.
-        Binding("J,down,j,pagedown", "about(1)", "Scroll description down", show=False),
-        Binding("K,up,k,pageup", "about(-1)", "Scroll description up", show=False),
+        Binding("J,down,j,pagedown", "scroll_about(1)", "Scroll description down", show=False),
+        Binding("K,up,k,pageup", "scroll_about(-1)", "Scroll description up", show=False),
     ]
     DEFAULT_CSS = """
     TitleScreen {
@@ -160,7 +159,7 @@ class TitleScreen(Screen[None]):
                 return not (wide or info or empty)
             case "episodes":
                 return info
-            case "about":
+            case "scroll_about":
                 return wide or info or empty
             case "audio":
                 if parameters[0] == self.audio or (empty and self._upcoming()):
@@ -184,7 +183,7 @@ class TitleScreen(Screen[None]):
         self.remove_class("-info")
         self._arrange()
 
-    def action_about(self, direction: int) -> None:
+    def action_scroll_about(self, direction: int) -> None:
         self._about.scroll_text(direction)
 
     def action_audio(self, audio: str) -> None:
@@ -388,8 +387,6 @@ class TitleScreen(Screen[None]):
         # Not when it has started anew meanwhile, for example with the other audio.
         if on_it and following and self._marked != number:
             self._browser.move_to(following.number)
-        if self.app.backend.access is Access.ACCOUNT and session.anime.mal_id is not None:
-            self.app.load_list()  # for the new count, the app does not fetch it by itself
 
 
 def _row(episode: Episode, progress: Progress | None, *, listed: bool, playing: bool) -> Row:

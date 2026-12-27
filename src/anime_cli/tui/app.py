@@ -42,7 +42,7 @@ from anime_cli.providers import Provider, default_provider
 from anime_cli.text import printable
 from anime_cli.tui import background
 from anime_cli.tui.account import AccountScreen
-from anime_cli.tui.backend import Backend, explain
+from anime_cli.tui.backend import Access, Backend, explain
 from anime_cli.tui.home import HomeScreen
 from anime_cli.tui.playback import Ended, Playback, Playing
 from anime_cli.tui.settings import Settings
@@ -146,7 +146,7 @@ class AnimeApp(App[None]):
         timeout: float | None = None,
         markup: bool = False,
     ) -> None:
-        """Show a message as literal text, unless the same one is still on the screen.
+        """Show a message as literal text, unless the screen still says the same.
 
         ``markup`` is ignored: a title like "[Oshi no Ko]" would be read as a tag, and widgets
         ask for markup without being told to. Can be called from any thread.
@@ -160,8 +160,13 @@ class AnimeApp(App[None]):
         )
 
     def on_notify(self, event: Notify) -> None:
-        new = (event.notification.title, event.notification.message)
-        if any((shown.title, shown.message) == new for shown in self._notifications):
+        # Nor one that is the beginning of another. Without a connection, sending an episode fails
+        # and so does loading the list after it, and the first message says more.
+        new = event.notification
+        if any(
+            shown.title == new.title and f"{shown.message} ".startswith(f"{new.message} ")
+            for shown in self._notifications
+        ):
             event.prevent_default()  # which would add it
 
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
@@ -281,8 +286,11 @@ class AnimeApp(App[None]):
             self._playing = playing is not None
             self.refresh_bindings()
 
-    def _episode_ended(self, _: Ended) -> None:
+    def _episode_ended(self, ended: Ended) -> None:
         self.titles_changed.publish(None)
+        finished = ended.progress is not None and ended.progress.finished
+        if finished and self.backend.access is Access.ACCOUNT:
+            self.load_list()  # it has a new count, which the screens show
 
 
 def _scrolls_nothing(node: DOMNode, action: str) -> bool:
@@ -292,7 +300,7 @@ def _scrolls_nothing(node: DOMNode, action: str) -> bool:
         if node.cursor_type in ("cell", "column") and node.show_cursor:
             return False
         action = action.replace("cursor", "scroll")
-    name = f"action_{action}"
+    name = f"action_{action.partition('(')[0]}"
     if not action.startswith(("scroll_", "page_")) or not isinstance(node, Widget):
         return False
     if getattr(type(node), name, None) is not getattr(Widget, name, None):
