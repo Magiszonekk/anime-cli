@@ -573,6 +573,16 @@ def test_continue_says_that_a_title_from_the_list_is_not_out(site, mal, capsys):
     assert site.searches == []
 
 
+def test_continue_plays_what_was_watched_here_even_if_mal_says_it_is_not_out(viewer, mal):
+    viewer.stops = [600, 700]
+    main(["search", "frieren", "-e", "1"])  # MyAnimeList can be behind the video site
+    mal.logged_in = True
+    mal.listed = {52991: on_mal(FRIEREN, Airing.UPCOMING, listed=watched("watching", 0))}
+
+    assert main(["continue"]) == 0
+    assert viewer.starts == [0, 600]
+
+
 def test_continue_goes_on_without_a_list_that_cannot_be_fetched(viewer, mal, capsys):
     viewer.stops = [600, 700]
     main(["search", "frieren", "-e", "2"])
