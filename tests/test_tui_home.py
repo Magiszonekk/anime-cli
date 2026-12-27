@@ -1,0 +1,796 @@
+"""The main screen, in the real app over stand-ins for the network and mpv."""
+
+import re
+import threading
+import time
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from itertools import pairwise
+
+import pytest
+from fakes import FRIEREN, FRIEREN_2, LENGTH, Today, on_mal, watched
+from textual.geometry import Region
+from textual.screen import Screen
+from textual.widgets import Input
+from textual.widgets._footer import FooterKey
+from textual.widgets._toast import Toast
+from tui_fakes import screen_text, until, wait_for
+
+from anime_cli.mal import Airing, MalError
+from anime_cli.models import Anime, Audio
+from anime_cli.providers import ProviderUnavailable
+from anime_cli.tui import app as tui
+from anime_cli.tui import home, home_panes
+from anime_cli.tui.about import About
+from anime_cli.tui.browser import Browser, Tone
+from anime_cli.tui.home_bars import Choices, TabBar
+
+pytestmark = pytest.mark.anyio
+
+NARROW = (80, 24)
+WIDE = (140, 40)
+FALL, WINTER, SPRING, SUMMER = (2026, "fall"), (2027, "winter"), (2027, "spring"), (2027, "summer")
+
+ONE_PIECE = Anime("fake", "one-piece", "One Piece", mal_id=21, kind="TV", year=1999)
+APOTHECARY = Anime(
+    "fake", "kusuriya", "The Apothecary Diaries", mal_id=54492, kind="TV", year=2026,
+    episode_count=12,
+)  # fmt: skip
+OSHI = Anime("fake", "oshi", "[Oshi no Ko]", mal_id=52034, kind="TV", year=2026, episode_count=11)
+MUSHOKU = Anime("fake", "mushoku", "Mushoku Tensei", mal_id=39535, kind="TV", year=2027)
+
+
+class Described(About):
+    """Remembers what it was told."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.shown = None
+        self.scrolled = []
+
+    def show(self, title):
+        self.shown = title
+        super().show(title)
+
+    def scroll_text(self, direction):
+        self.scrolled.append(direction)
+
+
+class Opened(Screen):
+    """Stands in for the screen of a title."""
+
+    def __init__(self, anime, audio):
+        super().__init__()
+        self.anime, self.audio = anime, audio
+
+
+@pytest.fixture(autouse=True)
+def stand_ins(monkeypatch):
+    monkeypatch.setattr(home, "date", Today)
+    monkeypatch.setattr(home, "About", Described)
+    monkeypatch.setattr(tui, "TitleScreen", Opened)
+
+
+@asynccontextmanager
+async def running(world, size=NARROW):
+    """The app once it has loaded the list, if there is one to load."""
+    app = world.start()
+    async with app.run_test(size=size, notifications=True) as pilot:
+        await until(pilot, lambda: app._list_job is None and not app.screen.list_loading)
+        yield pilot, app
+
+
+def on_list(world, *titles):
+    """Log the user in, with these titles on their list."""
+    world.mal.logged_in = True
+    world.mal.listed = {title.anime.mal_id: title for title in titles}
+
+
+def viewed(world, anime, episode, position=LENGTH, audio=Audio.SUB):
+    """Put a viewing into the history that MyAnimeList does not have to be told about."""
+    world.history.record(anime, episode, position, LENGTH, audio)
+    world.history.mark_sent(anime, episode)
+
+
+def airing(world):
+    """A list with two shows that have new episodes, and two that have none."""
+    on_list(
+        world,
+        on_mal(FRIEREN, listed=watched("watching", 2, 4.0)),
+        on_mal(APOTHECARY, listed=watched("watching", 1, 3.0)),
+        on_mal(OSHI, listed=watched("on_hold", 1, 2.0)),
+        on_mal(MUSHOKU, listed=watched("watching", 3, 1.0)),
+    )
+    world.site.titles = [FRIEREN, APOTHECARY, OSHI, MUSHOKU]  # with episodes 1, 2, 2.5 and 3
+
+
+def seasons(world):
+    world.mal.seasons = {
+        FALL: [
+            on_mal(APOTHECARY, score=8.91),
+            on_mal(ONE_PIECE, start_season=(1999, "fall"), score=8.72),
+            on_mal(OSHI, Airing.UPCOMING, start_date="2027-01-10", score=None),
+        ],
+        WINTER: [on_mal(MUSHOKU, start_season=WINTER)],
+        SPRING: [],
+        SUMMER: [on_mal(FRIEREN, start_season=SUMMER)],
+    }
+
+
+def shown_list(app):
+    return next(browser for browser in app.screen.query(Browser) if browser.display)
+
+
+def lines(app):
+    """The lines of the list that is shown, without the cursor and the sign for loading.
+
+    Read from the list itself, a notification can cover it on the screen.
+    """
+    listed = shown_list(app).query_one("_Rows")
+    strips = listed.render_lines(Region(0, 0, *listed.size))
+    texts = (strip.crop(0, listed.size.width - 1).text.strip(" ▌") for strip in strips)
+    return [text for text in texts if text]
+
+
+def rows(app):
+    """The rows of the list, each as its title and its cells."""
+    return [re.split(r" {2,}", line) for line in lines(app)]
+
+
+def titles(app):
+    return [row[0] for row in rows(app)]
+
+
+def sentence(app):
+    return " ".join(lines(app))
+
+
+def cursor(app):
+    return shown_list(app).highlighted.title
+
+
+def tab(app):
+    """The name above the heavy line."""
+    names, line = screen_text(app).splitlines()[:2]
+    return names[line.index("━") : line.rindex("━") + 1]
+
+
+def focus(app):
+    if isinstance(app.focused, Input):
+        return "field" if app.focused.id == "search" else "filter"
+    return "list" if app.focused and isinstance(app.focused.parent, Browser) else app.focused
+
+
+def toasts(app):
+    return [str(toast.render()) for toast in app.screen.query(Toast)]
+
+
+async def shows(pilot, text):
+    """Wait until the list says this, also in a sentence that is wrapped."""
+    await until(pilot, lambda: text in sentence(pilot.app), repr(text))
+
+
+async def search(pilot, query):
+    await pilot.press("5")
+    if focus(pilot.app) != "field":
+        await pilot.press("escape")
+    pilot.app.screen.query_one("#search", Input).value = ""
+    await pilot.press(*query, "enter")
+
+
+# Tabs
+
+
+async def test_it_starts_on_unfinished_with_the_account_beside_the_tabs(world):
+    on_list(world)
+    async with running(world) as (_, app):
+        names = screen_text(app).splitlines()[0]
+        assert names.split() == ["Unfinished", "New", "Season", "Lists", "Search", "tester"]
+        assert (tab(app), focus(app)) == ("Unfinished", "list")
+
+
+async def test_number_keys_tab_and_shift_tab_change_the_tab(world):
+    async with running(world) as (pilot, app):
+        for key, name in [("3", "Season"), ("2", "New"), ("4", "Lists"), ("1", "Unfinished")]:
+            await pilot.press(key)
+            assert (tab(app), focus(app)) == (name, "list")
+        await pilot.press("shift+tab")  # around the end
+        assert tab(app) == "Search"
+        await pilot.press("tab")
+        assert tab(app) == "Unfinished"
+        await pilot.press("tab")
+        assert tab(app) == "New"
+
+
+@pytest.mark.parametrize("line", [0, 1])
+async def test_a_click_on_a_name_or_on_the_line_under_it_changes_the_tab(world, line):
+    async with running(world) as (pilot, app):
+        for name in ["Season", "Search", "New", "Lists", "Unfinished"]:
+            column = screen_text(app).splitlines()[0].index(name)
+            await pilot.click(TabBar, offset=(column + 1, line))
+            assert tab(app) == name
+
+
+async def test_a_name_of_the_account_that_does_not_fit_is_left_out(world):
+    on_list(world)
+    world.mal.user_name = lambda: "x" * 40
+    async with running(world) as (pilot, app):
+        assert screen_text(app).splitlines()[0].split()[-1] == "Search"
+        await pilot.resize_terminal(*WIDE)
+        await wait_for(pilot, "x" * 40)
+
+
+async def test_every_tab_keeps_its_cursor_and_filter_also_after_the_screen_of_a_title(world):
+    frieren = replace(FRIEREN, alt_titles=("Sousou no Frieren",))
+    on_list(
+        world,
+        on_mal(frieren, listed=watched("watching", 1, 3.0)),
+        on_mal(ONE_PIECE, listed=watched("watching", 1100, 2.0)),
+        on_mal(APOTHECARY, listed=watched("watching", 3, 1.0)),
+    )
+    async with running(world) as (pilot, app):
+        await pilot.press("down")
+        await pilot.press("4", "1")
+        assert cursor(app) == "One Piece"
+        await pilot.press("enter")
+        assert isinstance(app.screen, Opened)
+        app.pop_screen()
+        await pilot.pause()
+        assert (tab(app), cursor(app), focus(app)) == ("Unfinished", "One Piece", "list")
+
+        await pilot.press("slash", *"sousou", "enter")  # an alternative title
+        await pilot.press("4", "1")
+        assert (titles(app), focus(app)) == (["Frieren"], "list")
+
+
+async def test_search_has_the_focus_in_its_field_until_there_are_results(world):
+    async with running(world) as (pilot, app):
+        await pilot.press("5")
+        assert focus(app) == "field"
+        assert sentence(app) == "Type a title and press enter."
+        await pilot.press("1", "p", "q")  # only text there
+        assert app.screen.query_one("#search", Input).value == "1pq"
+        await pilot.press("down")  # there is nothing to go to
+        assert focus(app) == "field"
+        await pilot.press("tab")  # the next tab, not the next widget
+        assert (tab(app), focus(app)) == ("Unfinished", "list")
+        await pilot.press("shift+tab")
+        assert (tab(app), focus(app)) == ("Search", "field")
+        await pilot.press("shift+tab")
+        assert tab(app) == "Lists"
+
+        await search(pilot, "frieren")
+        await shows(pilot, "4 ep.")
+        await pilot.press("1", "5")
+        assert focus(app) == "list"
+        await pilot.press("escape", "down")
+        assert focus(app) == "list"
+
+
+# Rows
+
+
+async def test_unfinished_says_how_far_every_title_is(world):
+    viewed(world, FRIEREN, 1, 754)
+    viewed(world, ONE_PIECE, 1178)
+    on_list(
+        world,
+        on_mal(APOTHECARY, listed=watched("on_hold", 2, 2.0)),
+        on_mal(OSHI, listed=watched("watching", 0, 1.0)),
+    )
+    async with running(world) as (_, app):
+        assert rows(app) == [
+            ["One Piece", "1178", "watched"],
+            ["Frieren", "1 of 4", "12:34"],
+            ["The Apothecary Diaries", "on hold", "2 of 12", "watched"],
+            ["[Oshi no Ko]", "not started"],
+        ]
+
+
+async def test_new_lists_the_episodes_past_the_users_count(world):
+    airing(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        assert rows(app) == [
+            ["Frieren", "episodes 2.5 to 3"],
+            ["The Apothecary Diaries", "episodes 2 to 3"],
+        ]
+
+
+async def test_a_season_says_what_each_show_is_and_the_year_of_older_ones(world):
+    seasons(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "8.91")
+        assert "Summer 2026   [ Fall 2026 ]   Winter 2027" in screen_text(app)
+        assert rows(app) == [
+            ["The Apothecary Diaries", "TV", "12 ep.", "airing", "8.91"],
+            ["One Piece", "TV", "1999", "airing", "8.72"],
+            ["[Oshi no Ko]", "TV", "11 ep.", "2027-01-10"],
+        ]
+
+
+async def test_left_and_right_go_through_planned_completed_and_dropped(world):
+    on_list(
+        world,
+        on_mal(OSHI, listed=watched("plan_to_watch", 0)),
+        on_mal(FRIEREN, Airing.FINISHED, listed=watched("completed", 4)),
+        on_mal(APOTHECARY, listed=watched("dropped", 2)),
+    )
+    async with running(world) as (pilot, app):
+        await pilot.press("4")
+        assert rows(app) == [["[Oshi no Ko]", "TV", "11 ep.", "airing", "8.40"]]
+        await pilot.press("right")
+        assert "[ Completed ]" in screen_text(app)
+        assert rows(app) == [["Frieren", "TV", "4 ep.", "8.40"]]
+        await pilot.press("right")
+        assert titles(app) == ["The Apothecary Diaries"]
+        await pilot.press("right")  # around the end
+        assert titles(app) == ["[Oshi no Ko]"]
+        await pilot.press("left")
+        assert titles(app) == ["The Apothecary Diaries"]
+        await pilot.click(Choices, offset=(3, 0))  # on "Planned"
+        assert titles(app) == ["[Oshi no Ko]"]
+
+
+async def test_search_shows_what_the_site_knows(world):
+    world.site.titles = [FRIEREN, FRIEREN_2]
+    async with running(world) as (pilot, app):
+        await search(pilot, "frieren")
+        await shows(pilot, "Season 2")
+        assert rows(app) == [
+            ["Frieren", "TV", "2023", "4 ep."],
+            ["Frieren Season 2", "TV", "2023", "4 ep."],
+        ]
+        assert focus(app) == "list"
+
+
+async def test_the_title_that_is_playing_says_so_until_it_ends(world):
+    viewed(world, FRIEREN, 1, 754)
+    viewed(world, ONE_PIECE, 1178)
+    async with running(world) as (pilot, app):
+        await pilot.press("down", "p")
+        video = await world.viewer.video()
+        await shows(pilot, "playing")
+        assert rows(app) == [["One Piece", "1178", "watched"], ["Frieren", "1 of 4", "playing"]]
+        assert shown_list(app).highlighted.tone is Tone.ACCENT
+        await search(pilot, "frieren")
+        await shows(pilot, "playing")
+
+        video.close()
+        await shows(pilot, "4 ep.")
+        await pilot.press("1")
+        assert rows(app)[1] == ["Frieren", "1 of 4", "12:34"]
+
+
+async def test_the_lists_are_left_alone_while_only_the_position_changes(world, monkeypatch):
+    viewed(world, FRIEREN, 1, 754)
+    async with running(world) as (pilot, _):
+        await pilot.press("p")
+        video = await world.viewer.video()
+        await shows(pilot, "playing")
+        loads = []
+        show_rows = Browser.show_rows
+        monkeypatch.setattr(Browser, "show_rows", lambda *args: loads.append(1) or show_rows(*args))
+        video.move(800)
+        await wait_for(pilot, "13:20")
+        video.pause()
+        await wait_for(pilot, "paused")
+
+        assert loads == []
+
+
+# Data
+
+
+async def test_local_titles_are_there_while_the_list_loads_and_the_cursor_stays(world):
+    viewed(world, FRIEREN, 1, 754)
+    viewed(world, ONE_PIECE, 1178)
+    on_list(world, on_mal(APOTHECARY, listed=watched("watching", 3, time.time() + 60)))
+    world.mal.responds.clear()
+    app = world.start()
+    async with app.run_test(size=NARROW) as pilot:
+        await shows(pilot, "Frieren")
+        assert titles(app) == ["One Piece", "Frieren"]
+        assert "↻" in screen_text(app)
+        await pilot.press("down")
+
+        world.mal.responds.set()
+        await shows(pilot, "Apothecary")
+        assert titles(app) == ["The Apothecary Diaries", "One Piece", "Frieren"]
+        assert cursor(app) == "Frieren"
+        await until(pilot, lambda: "↻" not in screen_text(app))
+
+
+async def test_new_is_looked_for_when_it_is_first_opened_and_with_r(world):
+    airing(world)
+    async with running(world) as (pilot, app):
+        calls = []
+        look = app.backend.new_episodes
+        app.backend.new_episodes = lambda: calls.append(1) or look()
+        assert calls == []
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        await pilot.press("1", "2")
+        assert len(calls) == 1
+        await pilot.press("r")
+        await until(pilot, lambda: len(calls) == 2)
+
+
+async def test_watched_episodes_leave_new_by_themselves(world):
+    airing(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        await pilot.press("down", "p")
+        video = await world.viewer.video()
+        assert video.title == "The Apothecary Diaries, episode 2"
+        video.finish()
+        await until(pilot, lambda: ["The Apothecary Diaries", "episodes 2.5 to 3"] in rows(app))
+
+        viewed(world, FRIEREN, 3)
+        app.titles_changed.publish(None)
+        await until(pilot, lambda: titles(app) == ["The Apothecary Diaries"])
+
+
+async def test_shows_that_cannot_be_checked_are_reported_and_the_rest_is_shown(world):
+    airing(world)
+    world.site.titles.remove(APOTHECARY)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "Frieren")
+        await until(pilot, lambda: toasts(app))
+
+        [toast] = toasts(app)
+        assert toast.startswith(
+            'Not all shows could be checked\nCould not find "The Apothecary Diaries"'
+        )
+        assert titles(app) == ["Frieren"]
+
+
+async def test_a_season_is_asked_for_only_where_the_user_stops(world, monkeypatch):
+    monkeypatch.setattr(home_panes, "SEASON_DELAY", 1.0)  # no machine presses keys that slowly
+    seasons(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "8.91")
+        await pilot.press("right", "right", "right")
+        assert "[ Summer 2027 ]" in screen_text(app)
+        assert sentence(app) == "Loading…"
+        await shows(pilot, "Frieren")
+        assert world.mal.asked == [FALL, SUMMER]
+
+        await pilot.press("left", "left", "left")  # back to one that is known
+        assert titles(app)[0] == "The Apothecary Diaries"
+        assert world.mal.asked == [FALL, SUMMER]
+
+
+async def test_a_season_that_answers_late_does_not_show_under_another(world):
+    seasons(world)
+    held, threads = threading.Event(), []
+    ask = world.mal.season
+
+    def slow(year, name):
+        answer = ask(year, name)
+        if (year, name) == WINTER:
+            threads.append(threading.current_thread())
+            assert held.wait(10)
+        return answer
+
+    world.mal.season = slow
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "8.91")
+        await pilot.press("right")
+        await until(pilot, lambda: threads)
+        await pilot.press("left")
+        held.set()
+        threads[0].join(10)  # the answer is on its way now
+        await pilot.pause()
+
+        assert "[ Fall 2026 ]" in screen_text(app)
+        assert titles(app)[0] == "The Apothecary Diaries"
+        await pilot.press("right")  # and it was kept
+        assert titles(app) == ["Mushoku Tensei"]
+        assert world.mal.asked == [FALL, WINTER]
+
+
+async def test_a_new_search_drops_the_one_before(world):
+    world.site.titles = [FRIEREN, ONE_PIECE]
+    held, threads = threading.Event(), []
+    ask = world.site.search
+
+    def slow(query):
+        if query == "frieren":
+            threads.append(threading.current_thread())
+            assert held.wait(10)
+        return ask(query)
+
+    world.site.search = slow
+    async with running(world) as (pilot, app):
+        await search(pilot, "frieren")
+        await shows(pilot, "Loading…")
+        await search(pilot, "piece")
+        await shows(pilot, "One Piece")
+        held.set()
+        threads[0].join(10)
+        await pilot.pause()
+
+        assert titles(app) == ["One Piece"]
+
+
+async def test_nothing_found_quotes_the_query_and_goes_back_to_the_field(world):
+    async with running(world) as (pilot, app):
+        await search(pilot, "zzz")
+        await shows(pilot, 'Nothing found for "zzz".')
+        await until(pilot, lambda: focus(app) == "field")
+        await pilot.press(*"frieren", "enter")  # which replaces the old query
+        await shows(pilot, "4 ep.")
+
+
+async def test_logging_out_takes_away_everything_of_the_account(world):
+    airing(world)
+    world.mal.listed[OSHI.mal_id] = on_mal(OSHI, listed=watched("plan_to_watch", 0))
+    viewed(world, ONE_PIECE, 1178)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        await pilot.press("4")
+        assert titles(app) == ["[Oshi no Ko]"]
+
+        world.mal.logged_in = False
+        app.account_changed()
+        await shows(pilot, "Press a to log in.")
+        assert "tester" not in screen_text(app)
+        await pilot.press("2")
+        await shows(pilot, "Press a to log in.")
+        await pilot.press("1")
+        assert titles(app) == ["One Piece"]
+
+
+async def test_what_was_missing_is_loaded_once_it_is_there(world):
+    seasons(world)
+    airing(world)
+    world.mal.logged_in = False
+    world.client_id = None
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "needs a Client ID. Press a to enter one.")
+        world.client_id = "id"
+        app.account_changed()
+        await shows(pilot, "8.91")
+
+        await pilot.press("2")
+        await shows(pilot, "Press a to log in.")
+        world.mal.logged_in = True
+        app.account_changed()
+        await shows(pilot, "episodes 2.5 to 3")
+        await wait_for(pilot, "tester")
+
+
+# Keys
+
+
+async def test_enter_opens_the_title_with_the_audio_it_was_watched_in(world):
+    seasons(world)
+    viewed(world, APOTHECARY, 1, audio=Audio.DUB)
+    async with running(world) as (pilot, app):
+        await pilot.press("enter")
+        assert (app.screen.anime.mal_id, app.screen.audio) == (APOTHECARY.mal_id, Audio.DUB)
+        app.pop_screen()
+        await pilot.press("3")
+        await shows(pilot, "8.91")
+        await pilot.press("enter")  # the same title, as MyAnimeList lists it
+        assert (app.screen.anime.mal_id, app.screen.audio) == (APOTHECARY.mal_id, Audio.DUB)
+        app.pop_screen()
+        await pilot.press("down", "enter")
+        assert (app.screen.anime.title, app.screen.audio) == ("One Piece", Audio.SUB)
+
+
+async def test_p_plays_the_next_episode_in_the_audio_it_was_watched_in(world):
+    viewed(world, FRIEREN, 1, audio=Audio.DUB)
+    async with running(world) as (pilot, _):
+        await pilot.press("p")
+        video = await world.viewer.video()
+
+        assert video.title == "Frieren, episode 2"
+        assert "/dub/" in world.viewer.urls[0][0]
+
+
+async def test_p_on_a_title_that_is_not_out_says_when_it_starts(world):
+    on_list(
+        world,
+        on_mal(
+            MUSHOKU,
+            Airing.UPCOMING,
+            start_date="2027-01-10",
+            listed=watched("plan_to_watch", 0),
+        ),
+    )
+    async with running(world) as (pilot, app):
+        await pilot.press("4", "p")
+        await until(pilot, lambda: toasts(app))
+
+        assert toasts(app) == ["Mushoku Tensei is not out yet (starts 2027-01-10)."]
+        assert app.playback.playing is None
+        await pilot.press("enter")  # there is still something to read
+        assert isinstance(app.screen, Opened)
+
+
+async def test_r_loads_what_the_tab_shows_again(world):
+    seasons(world)
+    on_list(world)
+    async with running(world) as (pilot, _):
+        world.mal.listed[FRIEREN.mal_id] = on_mal(FRIEREN, listed=watched("watching", 1))
+        await pilot.press("r")
+        await shows(pilot, "Frieren")
+
+        await pilot.press("3")
+        await shows(pilot, "8.91")
+        world.mal.seasons[FALL] = [on_mal(APOTHECARY, score=9.5)]
+        await pilot.press("r")
+        await shows(pilot, "9.50")
+
+        await search(pilot, "frieren")
+        await shows(pilot, "4 ep.")
+        world.site.titles.append(FRIEREN_2)
+        await pilot.press("r")
+        await shows(pilot, "Season 2")
+
+
+@pytest.mark.parametrize(("size", "scrolled"), [(WIDE, [1, -1]), (NARROW, [])])
+async def test_shift_j_and_k_scroll_the_description_if_there_is_one(world, size, scrolled):
+    viewed(world, FRIEREN, 1)
+    async with running(world, size) as (pilot, app):
+        await pilot.press("J", "K")
+
+        assert app.screen.query_one(About).scrolled == scrolled
+
+
+async def test_escape_returns_from_the_results_to_the_field_and_never_quits(world):
+    async with running(world) as (pilot, app):
+        await search(pilot, "frieren")
+        await shows(pilot, "4 ep.")
+        await pilot.press("escape")
+        assert focus(app) == "field"
+        await pilot.press("escape", "escape")
+        assert (tab(app), focus(app)) == ("Search", "field")
+        for _ in range(4):  # the other tabs
+            await pilot.press("tab", "escape", "escape")
+            assert focus(app) == "list"
+
+        assert app.is_running
+        assert len(app.screen_stack) == 1
+
+
+# When there is nothing to show
+
+
+async def test_an_empty_list_says_why_and_which_key_helps(world):
+    world.client_id = None
+    async with running(world) as (pilot, app):
+        assert sentence(app) == "Nothing to continue. 5 searches, 3 shows the season."
+        await pilot.press("2")
+        assert sentence(app) == "New episodes come from your MyAnimeList list. Press a to log in."
+        await pilot.press("3")
+        assert sentence(app) == (
+            "Seasons come from MyAnimeList, which needs a Client ID. Press a to enter one."
+        )
+        await pilot.press("4")
+        assert sentence(app) == "Your lists are on MyAnimeList. Press a to log in."
+
+
+async def test_an_account_with_nothing_to_show_says_so(world):
+    on_list(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "No new episodes of the shows you are watching. r looks again.")
+        await pilot.press("3")
+        await shows(pilot, "No shows are listed for Fall 2026. ← → show other seasons.")
+        await pilot.press("4")
+        assert sentence(app) == (
+            "Nothing on your Planned list. ← → show the other lists, r loads them again."
+        )
+
+
+async def test_what_cannot_be_reached_is_named_and_r_tries_again(world):
+    seasons(world)
+    world.mal.logged_in = True
+    world.mal.error = MalError("Could not reach MyAnimeList: timed out.")
+    async with running(world) as (pilot, app):
+        await pilot.press("4")
+        assert sentence(app) == "Your MyAnimeList list has not been loaded. r tries again."
+        await pilot.press("3")
+        await shows(pilot, "Could not reach MyAnimeList: timed out. r tries again.")
+        world.mal.error = None
+        await pilot.press("r")
+        await shows(pilot, "8.91")
+
+        world.site.error = ProviderUnavailable("The site did not answer in time.")
+        await search(pilot, "frieren")
+        await shows(pilot, "The site did not answer in time. r tries again.")
+        world.site.error = None
+        await pilot.press("r")
+        await shows(pilot, "4 ep.")
+
+
+async def test_a_failed_reload_keeps_the_rows_and_says_why(world):
+    seasons(world)
+    airing(world)
+    unreachable = "Could not reach MyAnimeList: timed out."
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "8.91")
+        world.mal.error = MalError(unreachable)
+        await pilot.press("r")
+        await until(pilot, lambda: unreachable in toasts(app))
+        assert titles(app)[0] == "The Apothecary Diaries"
+
+        world.mal.error = None
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        app.clear_notifications()
+        world.mal.error = MalError(unreachable)
+        await pilot.press("r")
+        await until(pilot, lambda: unreachable in toasts(app))
+        assert titles(app) == ["Frieren", "The Apothecary Diaries"]
+
+        world.mal.error = None
+        world.site.error = ProviderUnavailable("The site is down.")
+        await pilot.press("r")
+        await until(
+            pilot, lambda: "Not all shows could be checked\nThe site is down." in toasts(app)
+        )
+        assert titles(app) == ["Frieren", "The Apothecary Diaries"]
+
+        world.site.error = None
+        await search(pilot, "frieren")
+        await shows(pilot, "4 ep.")
+        world.site.error = ProviderUnavailable("The site is down.")
+        await pilot.press("r")
+        await until(pilot, lambda: "The site is down." in toasts(app))
+        assert titles(app) == ["Frieren"]
+
+
+# The description and the footer
+
+
+async def test_the_description_stands_beside_the_list_only_in_a_wide_window(world):
+    seasons(world)
+    viewed(world, FRIEREN, 1)
+    async with running(world) as (pilot, app):
+        about = app.screen.query_one(About)
+        assert not about.display
+        await pilot.resize_terminal(*WIDE)
+        await until(pilot, lambda: about.display and about.shown is not None)
+        assert about.shown.title == "Frieren"
+        assert "│" in screen_text(app)
+
+        await pilot.press("3")
+        await shows(pilot, "8.91")
+        assert about.shown.score == 8.91  # the title as MyAnimeList knows it, with the score
+        await pilot.press("down")
+        assert about.shown.anime.title == "One Piece"
+        await pilot.press("5")
+        assert about.shown is None
+
+
+async def test_the_footer_fits_80_columns(world):
+    viewed(world, FRIEREN, 1, 754)
+    async with running(world) as (pilot, app):
+        await pilot.press("p")
+        await world.viewer.video()
+        await pilot.press("slash", "f", "enter")
+
+        def keys():
+            return sorted(app.screen.query(FooterKey), key=lambda key: key.region.x)
+
+        def names():
+            return {key.key for key in keys() if key.region.area}
+
+        wanted = {"enter", "slash", "p", "r", "x", "a", "question_mark"}
+        await until(pilot, lambda: wanted <= names(), "the footer")
+        assert not names() & {"1", "tab", "left", "J"}
+        assert all(one.region.right <= other.region.x for one, other in pairwise(keys()))
+        assert keys()[-1].region.right <= 80

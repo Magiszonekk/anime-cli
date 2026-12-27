@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
 SEASON_DELAY = 0.3  # seconds a season has to stay before it is asked for
 _ACCESS_ERRORS = (InvalidClientId, LoginRequired)  # a new Client ID or login can mend these
+_NEEDS_CLIENT_ID = "Seasons come from MyAnimeList, which needs a Client ID. Press a to enter one."
 LISTS = (
     (ListState.PLANNED, "Planned"),
     (ListState.COMPLETED, "Completed"),
@@ -116,7 +117,7 @@ class UnfinishedPane(Pane):
     def why_empty(self) -> str:
         backend = self.app.backend
         if backend.access is Access.ACCOUNT and backend.user_name is None:
-            return "Your MyAnimeList list could not be loaded. r tries again."
+            return "Your MyAnimeList list has not been loaded. r tries again."
         return "Nothing to continue. 5 searches, 3 shows the season."
 
     def reload(self) -> None:
@@ -150,14 +151,15 @@ class NewPane(Pane):
         return rows
 
     def why_empty(self) -> str:
+        refused = isinstance(self._error, InvalidClientId)
+        if not refused and self.app.backend.access is not Access.ACCOUNT:
+            return "New episodes come from your MyAnimeList list. Press a to log in."
         if self._error is not None:
             return _why(self._error)
-        if self.app.backend.access is not Access.ACCOUNT:
-            return "New episodes come from your MyAnimeList list. Press a to log in."
         if self._found is None:
             return ""  # it is asked for when the tab is opened
         if self._found.unchecked:
-            return "No new episodes, but not all shows could be checked. r tries again."
+            return "No new episodes found, but not every show could be checked. r tries again."
         return "No new episodes of the shows you are watching. r looks again."
 
     def load_missing(self) -> None:
@@ -191,7 +193,9 @@ class NewPane(Pane):
 
     def _loaded(self, found: NewEpisodes) -> None:
         self._job = None
-        self._found = found
+        # A reload that could check nothing must not empty the list.
+        if found.found or not found.unchecked or not self.rows():
+            self._found = found
         self._user = self.app.backend.user_name
         if found.unchecked:
             self.app.notify(
@@ -203,7 +207,7 @@ class NewPane(Pane):
 
     def _failed(self, error: Exception) -> None:
         self._job = None
-        if self.rows() and not isinstance(error, _ACCESS_ERRORS):
+        if self.rows():
             self.app.notify(str(error), severity="error")
         else:
             self._found, self._error = None, error
@@ -241,7 +245,7 @@ class SeasonPane(Pane):
             name = season_name(*self.season)
             return f"No shows are listed for {name}. ← → show other seasons."
         if self.app.backend.access is Access.NOTHING:
-            return "Seasons come from MyAnimeList, which needs a Client ID. Press a to enter one."
+            return _NEEDS_CLIENT_ID
         return ""  # it is asked for when the tab is opened
 
     def load_missing(self) -> None:
@@ -250,6 +254,8 @@ class SeasonPane(Pane):
 
     def reload(self) -> None:
         self._stop_delay()
+        if self.app.backend.access is Access.NOTHING and self.rows():
+            self.app.notify(_NEEDS_CLIENT_ID, severity="error")
         self._load(refresh=True)
 
     def titles_changed(self) -> None:
@@ -336,9 +342,9 @@ class ListsPane(Pane):
             if backend.access is not Access.ACCOUNT:
                 return "Your lists are on MyAnimeList. Press a to log in."
             if backend.user_name is None:
-                return "Your MyAnimeList list could not be loaded. r tries again."
-            return "Nothing from your MyAnimeList list. r loads it again."
-        return f"Nothing on your {LISTS[self._chosen][1]} list. ← → show the other lists."
+                return "Your MyAnimeList list has not been loaded. r tries again."
+        name = LISTS[self._chosen][1]
+        return f"Nothing on your {name} list. ← → show the other lists, r loads them again."
 
     def reload(self) -> None:
         self.screen.load_list()
@@ -372,7 +378,7 @@ class SearchPane(Pane):
     def why_empty(self) -> str:
         if self.error is not None:
             key = "enter" if self.screen.typing else "r"
-            return f"{self.error} {key} tries again."
+            return f"{_ended(self.error)} {key} tries again."
         if self.results is None:
             return "Type a title and press enter."
         return f'Nothing found for "{self._query}". Type another title and press enter.'
@@ -421,7 +427,13 @@ def _why(error: Exception) -> str:
         return "MyAnimeList wants you to log in. Press a to do that."
     if isinstance(error, InvalidClientId):
         return f"{error} Press a to enter another one."
-    return f"{error} r tries again."
+    return f"{_ended(error)} r tries again."
+
+
+def _ended(error: Exception) -> str:
+    """The message of an error, ready for another sentence to follow."""
+    text = str(error)
+    return text if text.endswith((".", "!", "?")) else f"{text}."
 
 
 def _key(anime: Anime) -> Hashable:

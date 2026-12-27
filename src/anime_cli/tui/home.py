@@ -174,7 +174,7 @@ class HomeScreen(Screen[None]):
     def nothing_found(self) -> None:
         """Go back to typing, unless the user has left the results meanwhile."""
         if self.focused and self._search.browser in self.focused.ancestors:
-            self.set_focus(self._field)
+            self.action_to_field()
 
     # News
 
