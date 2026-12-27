@@ -1,9 +1,14 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from functools import partial
+from threading import Barrier, Event, Lock
+from types import SimpleNamespace
 
 import pytest
 
+from anime_cli import history as history_module
 from anime_cli.history import MIGRATIONS, History, HistoryError
 from anime_cli.models import Anime, Audio
 
@@ -231,3 +236,95 @@ def test_reports_a_damaged_file(tmp_path):
 
     with pytest.raises(HistoryError, match="Cannot open the watch history"):
         History(path)
+
+
+def test_every_method_works_in_another_thread(history):
+    with ThreadPoolExecutor(1) as pool:
+
+        def there(method, *args):
+            return pool.submit(method, *args).result()
+
+        there(history.record, FRIEREN, 1, 1400, LENGTH)
+        assert there(history.progress, FRIEREN)[1].watched
+        assert [entry.anime for entry in there(history.entries)] == [FRIEREN]
+        assert there(history.unsent) == [(FRIEREN, 1)]
+        there(history.mark_sent, FRIEREN, 1)
+        assert there(history.unsent) == []
+        there(history.close)
+
+
+def test_threads_can_record_and_read_at_the_same_time(history):
+    titles = [replace(FRIEREN, provider_id=str(n), mal_id=n, anilist_id=n) for n in range(1, 9)]
+    start = Barrier(len(titles), timeout=5)
+
+    def watch(anime):
+        start.wait()
+        for episode in range(1, 11):
+            history.record(anime, episode, 1400, LENGTH)
+            assert history.progress(anime)[episode].watched
+            assert anime in [entry.anime for entry in history.entries()]
+            assert (anime, episode) in history.unsent()
+            history.mark_sent(anime, episode)
+
+    with ThreadPoolExecutor(len(titles)) as pool:
+        list(pool.map(watch, titles))  # raises what a thread has raised
+
+    assert [len(history.progress(anime)) for anime in titles] == [10] * len(titles)
+    assert history.unsent() == []
+
+
+class WatchedLock:
+    """A lock that tells when a thread has to wait for it."""
+
+    def __init__(self):
+        self.lock, self.waited_for = Lock(), Event()
+
+    def __enter__(self):
+        if not self.lock.acquire(blocking=False):
+            self.waited_for.set()
+            self.lock.acquire()
+
+    def __exit__(self, *exc_info):
+        self.lock.release()
+
+
+def test_a_failed_write_does_not_take_another_threads_write_with_it(tmp_path, monkeypatch):
+    lock = WatchedLock()
+    monkeypatch.setattr(history_module, "Lock", lambda: lock)
+    inside, fail = Event(), Event()
+
+    def clock():
+        inside.set()
+        assert fail.wait(5)
+        raise RuntimeError("the clock is broken")
+
+    with History(tmp_path / "history.db") as history, ThreadPoolExecutor() as pool:
+        history.record(FRIEREN, 1, 1400, LENGTH)
+        monkeypatch.setattr(history_module, "time", SimpleNamespace(time=clock))  # read in record
+        failing = pool.submit(history.record, ONE_PIECE, 1, 600, LENGTH)
+        assert inside.wait(5)
+        other = pool.submit(history.mark_sent, FRIEREN, 1)
+        other.add_done_callback(lambda _: lock.waited_for.set())  # it did not wait at all
+        assert lock.waited_for.wait(5)
+        fail.set()
+
+        with pytest.raises(RuntimeError):
+            failing.result()
+        other.result()
+        assert history.unsent() == []
+        assert history.progress(ONE_PIECE) == {}
+
+
+def test_a_write_that_could_not_be_saved_does_not_block_later_ones(tmp_path, monkeypatch):
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0))
+    path = tmp_path / "history.db"
+    with History(path) as history, closing(sqlite3.connect(path, autocommit=True)) as other:
+        history.record(FRIEREN, 1, 600, LENGTH)
+        other.execute("BEGIN")
+        other.execute("SELECT * FROM anime").fetchall()  # another program is reading
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            history.record(FRIEREN, 1, 700, LENGTH)
+        other.execute("COMMIT")
+        history.record(FRIEREN, 1, 800, LENGTH)
+
+        assert history.progress(FRIEREN)[1].position == 800

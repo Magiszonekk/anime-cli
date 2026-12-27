@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Self
 
 from platformdirs import user_data_path
@@ -88,11 +89,16 @@ class Entry:
 
 
 class History:
+    """Can be used from any thread."""
+
     def __init__(self, path: Path | None = None) -> None:
         path = path or user_data_path("anime-cli", appauthor=False) / "history.db"
+        # One connection for all threads. Every method holds the lock from its first statement
+        # to its last row, so that nothing runs inside the transaction of another thread.
+        self._lock = Lock()
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._db = sqlite3.connect(path, autocommit=True)
+            self._db = sqlite3.connect(path, autocommit=True, check_same_thread=False)
             self._db.row_factory = sqlite3.Row
             try:
                 self._db.execute("PRAGMA foreign_keys = ON")
@@ -113,7 +119,7 @@ class History:
     ) -> None:
         """Remember how far a viewing got. Meant to be called repeatedly during playback."""
         finished = is_finished(position, duration)
-        with self._transaction():
+        with self._lock, self._transaction():
             anime_id = self._find(anime)
             if position < MIN_POSITION and not self._is_interrupted(anime_id, episode):
                 return
@@ -138,34 +144,41 @@ class History:
 
     def unsent(self) -> list[tuple[Anime, float]]:
         """Return the finished episodes that MyAnimeList does not know, the highest per title."""
-        rows = self._db.execute("SELECT * FROM anime WHERE unsent IS NOT NULL ORDER BY id")
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM anime WHERE unsent IS NOT NULL ORDER BY id"
+            ).fetchall()
         return [(_anime(row), row["unsent"]) for row in rows]
 
     def mark_sent(self, anime: Anime, episode: float) -> None:
-        self._db.execute(
-            "UPDATE anime SET unsent = NULL WHERE id = ? AND unsent <= ?",
-            (self._find(anime), episode),
-        )
+        with self._lock:
+            self._db.execute(
+                "UPDATE anime SET unsent = NULL WHERE id = ? AND unsent <= ?",
+                (self._find(anime), episode),
+            )
 
     def progress(self, anime: Anime) -> dict[float, Progress]:
         """Return the progress of every started episode, keyed by episode number."""
-        rows = self._db.execute(
-            "SELECT * FROM progress WHERE anime_id = ? ORDER BY episode", (self._find(anime),)
-        )
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM progress WHERE anime_id = ? ORDER BY episode", (self._find(anime),)
+            ).fetchall()
         return {row["episode"]: _progress(row) for row in rows}
 
     def entries(self) -> list[Entry]:
         """Return every title with its latest progress, most recent first."""
         # With exactly one max() SQLite takes the bare progress columns from that same row.
-        rows = self._db.execute(
-            """
-            SELECT anime.*, episode, position, duration, watched, max(updated_at) AS updated_at,
-                   (SELECT coalesce(max(episode), 0) FROM progress
-                    WHERE anime_id = anime.id AND watched) AS watched_up_to
-            FROM anime JOIN progress ON progress.anime_id = anime.id
-            GROUP BY anime.id
-            """
-        )
+        with self._lock:
+            rows = self._db.execute(
+                """
+                SELECT anime.*, episode, position, duration, watched,
+                       max(updated_at) AS updated_at,
+                       (SELECT coalesce(max(episode), 0) FROM progress
+                        WHERE anime_id = anime.id AND watched) AS watched_up_to
+                FROM anime JOIN progress ON progress.anime_id = anime.id
+                GROUP BY anime.id
+                """
+            ).fetchall()
         entries = [
             Entry(
                 anime=_anime(row),
@@ -178,7 +191,8 @@ class History:
         return sorted(entries, key=lambda entry: entry.last.updated_at, reverse=True)
 
     def close(self) -> None:
-        self._db.close()
+        with self._lock:
+            self._db.close()
 
     def __enter__(self) -> Self:
         return self
@@ -247,10 +261,12 @@ class History:
         self._db.execute("BEGIN IMMEDIATE")
         try:
             yield
+            self._db.execute("COMMIT")
         except BaseException:
-            self._db.execute("ROLLBACK")
+            # A failed commit leaves it open, and then nothing else could be recorded.
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")
             raise
-        self._db.execute("COMMIT")
 
 
 def _anime(row: sqlite3.Row) -> Anime:
