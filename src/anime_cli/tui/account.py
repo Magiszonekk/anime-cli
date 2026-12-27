@@ -12,6 +12,7 @@ import threading
 from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -39,6 +40,11 @@ OFFER = (
 
 
 PASTE = "If the page after that does not load, copy its address and paste it here:"
+# Nothing of ours gets the answer then, and that page can be anything.
+PORT_TAKEN = (
+    f"Port {urlsplit(REDIRECT_URL).port} is in use by another program. After you allow access, "
+    "copy the address your browser ends up at, whatever the page shows, and paste it here:"
+)
 WRONG_ADDRESS = (
     "That is not the right address. Open the address above, allow access and paste where "
     f"your browser ends up. It starts with {REDIRECT_URL}"
@@ -111,6 +117,7 @@ class AccountScreen(ModalScreen[None]):
         margin-top: 1;
         &.-error { color: $text-error; }
     }
+    AccountScreen #paste-hint.-warning { color: $text-warning; }
     AccountScreen #address {
         margin-top: 1;
         color: $text-primary;
@@ -186,7 +193,7 @@ class AccountScreen(ModalScreen[None]):
                     with Horizontal(classes="buttons"):
                         yield Button("Copy address (ctrl+y)", id="copy", compact=True)
                         yield Static(id="copied", markup=False)
-                    yield Static(PASTE, classes="text spaced")
+                    yield Static(id="paste-hint", classes="text spaced", markup=False)
                     yield _field(Input(id="pasted", compact=True))
                     yield Static(id="login-message", classes="message", markup=False)
                 with Horizontal(classes="buttons"):
@@ -395,6 +402,9 @@ class AccountScreen(ModalScreen[None]):
             return
         self._say("#login-text", "Allow access to your list on this page:")
         self.query_one("#address", Static).update(Content.styled(login.url, Style(link=login.url)))
+        hint = self.query_one("#paste-hint", Static)
+        hint.update(PASTE if login.listening else PORT_TAKEN)
+        hint.set_class(not login.listening, "-warning")
         self._say("#copied", "")
         self._say("#login-message", "")
         self.query_one("#pasted", Input).clear()

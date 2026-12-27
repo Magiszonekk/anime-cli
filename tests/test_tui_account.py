@@ -251,6 +251,7 @@ async def test_from_a_client_id_to_the_name_of_the_account(site, start, browser)
         await log_in_until_the_address(pilot)
         await wait_for(pilot, "If none has opened")
         assert browser.opened == [app.screen._address]
+        assert "does not load" in text_of(app, "#paste-hint")  # the port is ours
         assert_fits(app)
         await allow(site, app)
 
@@ -395,6 +396,29 @@ async def test_with_a_browser_on_another_computer_the_address_is_pasted(
 
         await wait_for(pilot, "Logged in as tester.")
         assert browser.opened == []
+
+
+@pytest.mark.anyio
+async def test_a_taken_port_is_said_and_the_address_can_still_be_pasted(site, start, monkeypatch):
+    # As long as the real one, which has to fit on the screen with all this. Nobody asks it.
+    monkeypatch.setattr(login, "AUTHORIZE_URL", "https://myanimelist.net/v1/oauth2/authorize")
+    save_client_id()
+    app = start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await open_window(pilot, "log-in")
+        with socket.create_server(("127.0.0.1", site.redirect_port)):  # another program
+            await log_in_until_the_address(pilot)
+            await wait_for(pilot, "Port 8765 is in use by another program.")
+            assert "whatever the page shows" in text_of(app, "#paste-hint")
+            await paste(pilot, "https://myanimelist.net/")
+            await pilot.press("enter")
+            await wait_for(pilot, "That is not the right address.")
+            assert_fits(app)
+
+            site.question = dict(parse_qsl(urlsplit(app.screen._address).query))
+            await paste(pilot, answer_to(app, code="the-code"))
+            await pilot.press("enter")
+            await wait_for(pilot, "Logged in as tester.")
 
 
 @pytest.mark.anyio
