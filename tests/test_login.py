@@ -3,6 +3,7 @@
 import json
 import os
 import shlex
+import signal
 import socket
 import stat
 import struct
@@ -11,6 +12,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -858,6 +860,7 @@ def test_nothing_gets_between_looking_and_saving(site, pool, monkeypatch, meanwh
     site.issued = 1
     save_token(renew_in=-1)
     newer = login._Token("newer", "newer", time.time() + 3600)
+    site.others = {"Bearer newer"}  # the request may go on with it
     with open_account() as account:
         request = pool.submit(account.user_name)
         assert writing.wait(2)
@@ -866,7 +869,8 @@ def test_nothing_gets_between_looking_and_saving(site, pool, monkeypatch, meanwh
         assert blocked.wait(2)
         go_on.set()
         doing.result(2)
-        request.result(2)
+        with suppress(LoginRequired):  # the request is sent before the logout, or not at all
+            request.result(2)
 
     if meanwhile == "logout":
         assert not is_logged_in()
@@ -888,7 +892,8 @@ def test_logout_by_another_program_is_not_undone(site, pool, monkeypatch):
             said = other.stdout.readline()  # ends without a line if it did not have to wait
             go_on.set()
             rescue.cancel()
-        request.result(2)
+        with suppress(LoginRequired):  # the request is sent before the logout, or not at all
+            request.result(2)
 
     assert (said, other.returncode) == ("waiting\n", 0)
     assert not is_logged_in()
@@ -1157,3 +1162,118 @@ def test_own_renewal_is_not_taken_for_a_new_login(site, pool, monkeypatch):
         renewing.result(2)
         changing.result(2)
     assert site.changes == ["Bearer access-2"]
+
+
+@contextmanager
+def another_program(code, *args, api=None):
+    """Run ``code`` as a program of its own, pointed at the stand-in."""
+    command = [sys.executable, "-c", code, api or mal.API, login.TOKEN_URL, *args]
+    pipe = subprocess.PIPE
+    with subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=pipe, text=True) as process:
+        rescue = threading.Timer(20, process.kill)  # or a program that hangs hangs the test
+        rescue.start()
+        try:
+            yield process
+        finally:
+            rescue.cancel()
+            process.kill()
+
+
+ENDING_PROGRAM = """
+import signal, sys, threading
+
+from anime_cli import login, mal
+
+mal.API, login.TOKEN_URL, how = sys.argv[1:4]
+login._EXIT_WAIT = float(sys.argv[4])
+install = signal.signal
+
+
+def watched(number, handler):
+    previous = install(number, handler)
+    if number == signal.SIGTERM and handler == signal.SIG_IGN:
+        print("waiting", flush=True)  # all three are ignored by now
+    return previous
+
+
+install(signal.SIGINT, signal.default_int_handler)  # whatever has been inherited
+signal.signal = watched
+account = login.open_account()
+if how == "quit":  # like q in the interface, the request runs in a thread that is left behind
+    threading.Thread(target=account.user_name, daemon=True).start()
+    sys.stdin.readline()
+else:  # like Ctrl+C in a command
+    try:
+        account.user_name()
+    except KeyboardInterrupt:
+        sys.exit(130)
+"""
+
+
+def end(program, how):
+    if how == "quit":
+        program.stdin.write("q\n")
+        program.stdin.flush()
+    else:
+        program.send_signal(signal.SIGINT)
+
+
+@pytest.mark.parametrize(("how", "status"), [("quit", 0), ("ctrl-c", 130)])
+def test_end_of_the_program_waits_until_a_renewal_is_saved(site, how, status):
+    site.issued = 1
+    save_token(renew_in=-1)
+    site.renews.clear()
+    with another_program(ENDING_PROGRAM, how, "8") as program:
+        assert site.asked_to_renew.wait(5)
+        end(program, how)
+        assert program.stdout.readline() == "waiting\n"
+        for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            program.send_signal(number)  # none of these may cut the wait short
+        site.renews.set()
+        errors = program.communicate(timeout=10)[1]
+
+    assert (program.returncode, errors) == (status, "")
+    assert saved_token()["refresh"] == "refresh-2"
+
+
+@pytest.mark.parametrize("how", ["quit", "ctrl-c"])
+def test_end_of_the_program_does_not_wait_for_a_renewal_forever(site, how):
+    site.issued = 1
+    save_token(renew_in=-1)
+    site.renews.clear()  # no answer for ten seconds
+    with another_program(ENDING_PROGRAM, how, "0.5") as program:
+        assert site.asked_to_renew.wait(5)
+        end(program, how)
+        assert program.stdout.readline() == "waiting\n"
+        began = time.monotonic()
+        errors = program.communicate(timeout=10)[1]
+        waited = time.monotonic() - began
+        site.renews.set()
+
+    assert 0.3 < waited < 5
+    assert errors == ""
+
+
+@pytest.mark.parametrize("how", ["quit", "ctrl-c"])
+def test_end_of_the_program_does_not_wait_for_other_requests(how):
+    save_token()  # not due
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        silent.settimeout(5)
+        api = f"http://127.0.0.1:{silent.getsockname()[1]}/v2/"
+        # The connection is only accepted once the request is under way.
+        with another_program(ENDING_PROGRAM, how, "8", api=api) as program, silent.accept()[0]:
+            end(program, how)
+            output = program.communicate(timeout=5)
+
+    assert output == ("", "")
+
+
+def test_nothing_is_asked_for_that_could_not_be_saved_any_more(site, monkeypatch):
+    monkeypatch.setattr(login, "_UNSAVED", login._Unsaved())
+    site.issued = 1
+    save_token(renew_in=-1)
+    login._UNSAVED.finish()  # the program is ending
+
+    with open_account() as account, pytest.raises(MalError, match="ending"):
+        account.user_name()
+    assert site.renewals == []

@@ -3,12 +3,14 @@
 This is OAuth 2.0 with PKCE: https://myanimelist.net/apiconfig/references/authorization
 """
 
+import atexit
 import fcntl
 import hashlib
 import json
 import os
 import secrets
 import select
+import signal
 import subprocess
 import sys
 import threading
@@ -40,6 +42,8 @@ _FILE_LOCK = "mal-token.lock"
 _RENEWAL_LOCK = "mal-token.renewal.lock"
 # Taken together with those: on some file systems a lock file does not keep threads apart.
 _THREAD_LOCKS = {_FILE_LOCK: threading.Lock(), _RENEWAL_LOCK: threading.Lock()}
+_EXIT_WAIT = 5.0  # seconds that the end of the program waits for a renewal at most
+_END_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
 _BROWSER_TIMEOUT = 1.0  # seconds, open_browser() does not wait longer than this
 _TEXT_BROWSERS = ("elinks", "links", "links2", "lynx", "w3m", "www-browser")
 # What xdg-open tries when BROWSER is not set, without the text browsers at the end of its list.
@@ -254,6 +258,50 @@ def log_out() -> None:
         token_path().unlink(missing_ok=True)
 
 
+class _Unsaved:
+    """The renewals that have been asked for and whose answer is not saved yet.
+
+    Such an answer revokes the token that is saved, so the program must not end without it.
+    """
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._count = 0
+        self._ending = False
+
+    @contextmanager
+    def renewal(self) -> Iterator[None]:
+        """Surround asking for a renewal and saving what it brings."""
+        with self._changed:
+            if self._ending:
+                raise MalError("The program is ending.")  # too late to ask for anything
+            self._count += 1
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._count -= 1
+                self._changed.notify_all()
+
+    def finish(self) -> None:
+        """Wait for them, _EXIT_WAIT seconds at most. No new one is asked for from now on."""
+        with self._changed:
+            self._ending = True
+            if not self._count:
+                return
+            # Or a second Ctrl+C, or closing the terminal, would cut the wait short.
+            handlers = [(number, signal.signal(number, signal.SIG_IGN)) for number in _END_SIGNALS]
+            try:
+                self._changed.wait_for(lambda: not self._count, _EXIT_WAIT)
+            finally:
+                for number, handler in handlers:
+                    signal.signal(number, handler)
+
+
+_UNSAVED = _Unsaved()
+atexit.register(_UNSAVED.finish)  # daemon threads go on while this runs
+
+
 def _logged_out() -> LoginRequired:
     return LoginRequired("This needs your MyAnimeList account.")
 
@@ -388,7 +436,12 @@ class Login(httpx.Auth):
         A request that finds a renewal running waits for it and shares what comes of it.
         ``brand_new`` says that ``old`` was renewed for the very request that it was refused to.
         """
-        attempts = self._attempts
+        # In a thread of its own: Ctrl+C ends the request that waits for it, not the renewal.
+        job = DaemonPool(1).submit(self._renew_in_turn, old, self._attempts, brand_new)
+        return job.result()
+
+    def _renew_in_turn(self, old: _Token, attempts: int, brand_new: bool) -> MalError | None:
+        """_renew() once no other thread and no other program is renewing."""
         try:
             with _locked(_RENEWAL_LOCK):
                 self._follow()
@@ -405,6 +458,10 @@ class Login(httpx.Auth):
 
     def _replace(self, old: _Token) -> MalError | None:
         """Ask for a new token instead of ``old`` and save it. Needs the renewal lock."""
+        with _UNSAVED.renewal():  # the end of the program waits for this
+            return self._ask_and_save(old)
+
+    def _ask_and_save(self, old: _Token) -> MalError | None:
         replaced = self._in_file
         try:
             response = httpx.post(
