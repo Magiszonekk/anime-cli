@@ -6,6 +6,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import date, datetime
+from typing import TextIO
 
 from anime_cli import __version__
 from anime_cli.credentials import client_id_path, connect
@@ -44,8 +45,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     if args.run is None:
-        parser.print_help()
-        return 0
+        if not (_is_terminal(sys.stdin) and _is_terminal(sys.stdout)):
+            parser.print_help()
+            return 0
+        args.run = _interface
     try:
         with History() as history:
             return args.run(args, history)
@@ -64,8 +67,16 @@ def height(text: str) -> int:
     return int(text.removesuffix("p"))
 
 
+def _is_terminal(stream: TextIO | None) -> bool:
+    return stream is not None and stream.isatty()
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="anime", description="Watch anime from the terminal.")
+    parser = argparse.ArgumentParser(
+        prog="anime",
+        description="Watch anime from the terminal. "
+        "Without a command, anime opens the full-screen interface.",
+    )
     parser.add_argument("--version", action="version", version=f"anime-cli {__version__}")
     parser.set_defaults(run=None)
     commands = parser.add_subparsers(title="commands", metavar="<command>")
@@ -137,6 +148,12 @@ def _tracking(history: History, required: bool = False) -> Iterator[Tracker]:
         tracker = Tracker(history, account)
         tracker.send()
         yield tracker
+
+
+def _interface(args: argparse.Namespace, history: History) -> int:
+    from anime_cli.tui.app import run  # Textual is slow to import, the commands do without it
+
+    return run(history)
 
 
 def _search(args: argparse.Namespace, history: History) -> int:

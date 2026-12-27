@@ -1,8 +1,10 @@
 """Runs whole commands with a fake site, player and menu."""
 
+import sys
 import time
 from dataclasses import replace
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 from fakes import (
@@ -563,6 +565,48 @@ def test_logout(mal):
     assert not mal.logged_in
 
 
-def test_without_a_command_help_is_shown(capsys):
+@pytest.fixture
+def interface(monkeypatch):
+    """Stands in for the full-screen interface."""
+    interface = SimpleNamespace(opened=[], status=0)
+
+    def run(history):
+        interface.opened.append(history)
+        return interface.status
+
+    monkeypatch.setattr("anime_cli.tui.app.run", run)
+    return interface
+
+
+def in_terminal(monkeypatch, stdin=True, stdout=True):
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: stdin)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: stdout)
+
+
+@pytest.mark.parametrize("status", [0, 1])
+def test_without_a_command_the_interface_opens(monkeypatch, interface, capsys, status):
+    in_terminal(monkeypatch)
+    interface.status = status
+
+    assert main([]) == status
+    assert [type(history) for history in interface.opened] == [History]
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(("stdin", "stdout"), [(True, False), (False, True), (False, False)])
+def test_without_a_command_and_a_terminal_help_is_shown(
+    monkeypatch, interface, capsys, stdin, stdout
+):
+    in_terminal(monkeypatch, stdin, stdout)
+
     assert main([]) == 0
     assert "continue" in capsys.readouterr().out
+    assert interface.opened == []
+
+
+def test_help_says_that_anime_alone_opens_the_interface(monkeypatch, capsys):
+    in_terminal(monkeypatch, stdin=False, stdout=False)  # also under pytest -s
+    main([])
+
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "Without a command, anime opens the full-screen interface." in help_text
