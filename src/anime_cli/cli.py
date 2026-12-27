@@ -344,7 +344,11 @@ def _login(args: argparse.Namespace, history: History) -> int:
 
 
 def _logout(args: argparse.Namespace, history: History) -> int:
-    log_out()
+    try:
+        log_out()
+    except OSError as error:
+        print(f"anime: Could not log out: {error}.", file=sys.stderr)
+        return 1
     print("Logged out. Your history stays on this computer.")
     return 0
 

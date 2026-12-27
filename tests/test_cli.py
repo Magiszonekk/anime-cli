@@ -725,6 +725,19 @@ def test_logout(mal):
     assert not mal.logged_in
 
 
+def test_logout_says_in_one_line_why_it_cannot(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "log_out", login.log_out)
+    lock = login.token_path().with_name("mal-token.lock")
+    lock.mkdir(parents=True)  # cannot be opened as a file, not even by root
+
+    assert main(["logout"]) == 1
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert printed.err.startswith("anime: Could not log out: ")
+    assert printed.err.endswith(f"'{lock}'.\n")
+    assert printed.err.count("\n") == 1
+
+
 @pytest.fixture
 def interface(monkeypatch):
     """Stands in for the full-screen interface."""
