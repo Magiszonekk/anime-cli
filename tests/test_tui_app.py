@@ -161,9 +161,8 @@ def toasts(app):
 
 async def commands(pilot):
     """What the open palette offers, with its help texts."""
-    await until(pilot, lambda: pilot.app.screen.query(CommandList))
+    await until(pilot, lambda: pilot.app.screen.has_class("-ready"))  # all of them are listed
     offered = pilot.app.screen.query_one(CommandList)
-    await until(pilot, lambda: offered.option_count)
     return {str(option.hit.text): option.hit.help for option in offered.options}
 
 
@@ -318,7 +317,7 @@ async def test_a_title_is_opened_on_its_own_screen():
 async def test_stop_is_offered_only_while_something_is_playing():
     app = make_app()
     async with app.run_test() as pilot:
-        await pilot.pause()
+        await until(pilot, lambda: footer(app))
         assert ("x", "Stop") not in footer(app)
         await pilot.press("x")
         assert app.playback.stops == 0
@@ -445,6 +444,7 @@ async def test_the_footer_fits_80_columns_also_with_the_keys_of_a_screen():
         episodes.focus()
         app.playback.start()
         await until(pilot, lambda: len(footer(app)) == 9)
+        await until(pilot, lambda: all(key.region.area for key in app.screen.query(FooterKey)))
 
         assert [key for key, _ in footer(app)][-4:] == ["x", "a", "question_mark", "ctrl+p"]
         *keys, palette = app.screen.query(FooterKey)
@@ -478,7 +478,7 @@ async def test_the_question_mark_shows_and_hides_all_keys():
         await pilot.press("question_mark")
         assert isinstance(app.screen, Home)
         await pilot.press("question_mark", "escape")
-        assert isinstance(app.screen, Home)
+        await until(pilot, lambda: isinstance(app.screen, Home))
 
 
 @pytest.mark.anyio
@@ -607,10 +607,11 @@ async def test_all_keys_can_be_scrolled_to_in_80x24():
         for number in range(60):  # two of them share a line
             app.screen._bindings.bind(f"f{number + 1}", f"do({number})", f"Thing {number}")
         await pilot.press("question_mark")
-        box = app.screen.query_one(VerticalScroll)
+        await until(pilot, lambda: isinstance(app.focused, VerticalScroll))
+        box = app.focused
+        await until(pilot, lambda: box.max_scroll_y > 0)
 
         assert box.region.height <= 24 and box.region.width <= 80
-        assert box.max_scroll_y > 0
         await pilot.press("end")
         await until(pilot, lambda: box.scroll_y == box.max_scroll_y)
 
@@ -622,10 +623,13 @@ async def test_long_descriptions_of_keys_are_not_cut_off():
         long = "Move the cursor to the right or accept the suggestion"
         app.screen._bindings.bind("f1", "do", long)
         await pilot.press("question_mark")
-        entries = list(app.screen.query("Grid Static"))
 
-        assert any(long in str(entry.render()) for entry in entries)
-        assert all(len(str(entry.render())) <= entry.size.width for entry in entries)
+        def entries():
+            return [(str(e.render()), e.size.width) for e in app.screen.query("Grid Static")]
+
+        await until(pilot, lambda: entries() and all(width for _, width in entries()))
+        assert any(long in text for text, _ in entries())
+        assert all(len(text) <= width for text, width in entries())
 
 
 @pytest.mark.anyio
@@ -731,8 +735,7 @@ async def test_notifications_leave_the_line_of_the_playback_bar_free():
         app.playback.stop()  # and the screen below hears of it too
         await until(pilot, lambda: rows_below() == 1)
         app.pop_screen()
-        await pilot.pause()
-        assert rows_below() == 1
+        await until(pilot, lambda: rows_below() == 1)
 
         app.open_title(FRIEREN)
         await pilot.pause()
@@ -762,7 +765,7 @@ async def test_a_notification_that_is_gone_can_come_again():
     async with app.run_test(notifications=True) as pilot:
         app.notify("Sent later.")
         await until(pilot, lambda: toasts(app))
-        await pilot.click(Toast)
+        app.screen.query_one(Toast)._expire()  # what a click does, and the end of its time
         await until(pilot, lambda: not toasts(app))
 
         app.notify("Sent later.")
