@@ -100,6 +100,7 @@ class _Session(Session):
     def __init__(self, backend: "Backend", *args: Any) -> None:
         self._backend = backend
         self._opened_with = backend._connection
+        self._list_at_opening = self._opened_with.listed
         super().__init__(*args)
         # This raises HistoryError: knowing nothing, `p` would start an episode watched long ago.
         self._progress = super().progress()
@@ -122,12 +123,14 @@ class _Session(Session):
         The first of these answers is gone along with the account that gave it.
         """
         connection = self._backend._connection
-        opened = self._listed if self._opened_with is connection else None
-        loaded = (
-            title.listed for title in connection.listed if title.anime.mal_id == self.anime.mal_id
-        )
-        answers = filter(None, (opened, next(loaded, None)))
-        return max(answers, key=lambda status: status.updated_at, default=None)
+        found = (t.listed for t in connection.listed if t.anime.mal_id == self.anime.mal_id)
+        loaded = next(found, None)
+        if connection is not self._opened_with:
+            return loaded
+        if self._listed and loaded:
+            return max(self._listed, loaded, key=lambda status: status.updated_at)
+        # One of the two has no entry for the title, then the one that was asked later counts.
+        return self._listed if connection.listed is self._list_at_opening else loaded
 
     @listed.setter
     def listed(self, status: ListStatus | None) -> None:

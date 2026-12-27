@@ -520,6 +520,20 @@ def test_a_session_goes_by_the_later_of_the_two_answers_of_the_list(saved, start
     assert session.up_next().number == 4
 
 
+def test_a_session_drops_a_title_that_was_taken_off_the_list(saved, start):
+    saved.account = account_with(watching(FRIEREN, 2))
+    backend = start()
+    backend.load_list()
+    opened_before = backend.open(FRIEREN, Audio.SUB)
+
+    saved.account.listed = {}  # on MyAnimeList, after the list was loaded
+
+    assert backend.open(FRIEREN, Audio.SUB).listed is None
+    assert opened_before.listed.watched == 2  # nothing newer has reached it
+    backend.load_list()
+    assert opened_before.listed is None
+
+
 @pytest.mark.parametrize("error", [MalError("Could not reach MyAnimeList."), LoginRequired()])
 @pytest.mark.parametrize("failing", ["progress", "my_list"])
 def test_a_failed_request_does_not_hide_what_the_list_has_said(saved, start, failing, error):
