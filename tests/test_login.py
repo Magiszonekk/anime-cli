@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -170,6 +170,24 @@ def site(tmp_path, monkeypatch):
         threading.Thread(target=site.serve_forever, args=(0.02,), daemon=True).start()
         yield site
         site.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def threads(site, monkeypatch):
+    """No thread of the login may outlive its test: afterwards the addresses and directories are
+    the real ones again, and a failed test would otherwise go on with those."""
+    started = []
+
+    class Noted(login.DaemonPool):
+        def submit(self, work, *args):
+            started.append(super().submit(work, *args))
+            return started[-1]
+
+    monkeypatch.setattr(login, "DaemonPool", Noted)
+    yield
+    for held in (site.renews, site.gives_tokens, site.gives_names):
+        held.set()
+    assert not wait(started, timeout=30).not_done
 
 
 @pytest.fixture(autouse=True)
