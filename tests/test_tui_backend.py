@@ -592,6 +592,28 @@ def test_screens_get_what_was_read_last_while_the_history_cannot_be_read(
     assert len(news) == 2  # a new failure is new
 
 
+def test_playing_does_not_go_back_to_what_was_read_earlier(start, history, monkeypatch):
+    history.record(FRIEREN, 1, 100, LENGTH)
+    backend = start()
+    session = backend.open(FRIEREN, Audio.SUB)
+    history.record(FRIEREN, 1, 900, LENGTH)  # watched further in another window
+    starts = []
+
+    def play(streams, title, start, **kwargs):
+        starts.append(start)
+        return player.Ending.STOPPED
+
+    monkeypatch.setattr(player, "play", play)
+    monkeypatch.setattr(history, "progress", Unreadable())
+
+    with pytest.raises(HistoryError):  # in a thread of its own, like a playback
+        in_thread(session.play, session.episode(1)).result(5)
+    with pytest.raises(HistoryError):
+        in_thread(session.up_next).result(5)
+    assert starts == []
+    assert session.up_next().number == 1  # the screens still have something to show
+
+
 def test_a_title_is_not_opened_as_never_watched_when_the_history_cannot_be_read(
     start, history, monkeypatch
 ):

@@ -5,7 +5,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date
 from enum import Enum, auto
-from threading import Lock, RLock
+from threading import Lock, RLock, current_thread
 from typing import Any, Self
 
 from anime_cli.credentials import load_client_id
@@ -105,7 +105,13 @@ class _Session(Session):
         self._progress = super().progress()
 
     def progress(self) -> dict[float, Progress]:
-        """Never raises, the screens ask in their own thread."""
+        """Never raises in the thread of the interface, where the screens ask.
+
+        Playing raises HistoryError instead: what was read earlier could take the viewer back,
+        and that position would then be saved.
+        """
+        if current_thread() is not self._backend._interface:
+            return super().progress()
         self._progress = self._backend._read_history(super().progress, self._progress)
         return self._progress
 
@@ -146,6 +152,7 @@ class Backend:
         The calling thread is taken for the one of the interface, see History.keep_responsive().
         """
         history.keep_responsive()
+        self._interface = current_thread()
         self._history = history
         self._report = report
         self._entries: list[Entry] = []  # the history as it was last read
