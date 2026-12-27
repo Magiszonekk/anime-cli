@@ -294,10 +294,10 @@ def test_a_hand_over_to_an_interface_that_is_gone_does_nothing():
 
 PROGRAM = """
 import logging, sys, threading, time, warnings
-from concurrent.futures import ThreadPoolExecutor
 
 from textual.app import App
 
+from anime_cli.threads import DaemonPool
 from anime_cli.tui import background
 
 case = sys.argv[1]
@@ -310,7 +310,7 @@ def network():
 
 
 def pool_of_requests():
-    with ThreadPoolExecutor(2) as pool:  # Python waits for its workers when it ends
+    with DaemonPool(2) as pool:
         pool.submit(network).result()
 
 
@@ -338,7 +338,7 @@ async def leave(pilot):
     pilot.app.exit()
 
 
-if case != "request":  # a single daemon thread needs no help
+if case == "noise":
     background.leave_behind()
 Program().run(headless=True, auto_pilot=leave)
 ended.set()

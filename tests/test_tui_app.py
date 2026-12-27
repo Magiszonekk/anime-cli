@@ -901,13 +901,13 @@ def test_the_backend_is_closed_even_if_the_player_cannot_be(ending, monkeypatch)
 
 PROGRAM = """
 import logging, sys, threading, time, warnings
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from textual.screen import Screen
 from textual.signal import Signal
 
 from anime_cli import cli
+from anime_cli.threads import DaemonPool
 from anime_cli.tui import app as tui
 
 
@@ -925,9 +925,7 @@ class Backend:
 
     def load_list(self):
         threading.Thread(target=self.chatter, daemon=True).start()
-        pool = ThreadPoolExecutor(2)  # like the one with which the site's servers are tried
-        pool.submit(request)
-        pool.shutdown(wait=False)
+        DaemonPool(2).submit(request)  # like the one with which the site's servers are tried
         time.sleep(60)
 
     def chatter(self):

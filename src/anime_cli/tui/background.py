@@ -1,13 +1,13 @@
 """Runs work that blocks, like network requests, without freezing the interface.
 
 Textual has thread workers for this, but it waits for them when the program ends. The threads
-started here are left behind, so quitting never waits for the network.
+started here are left behind, so quitting never waits for the network. Work that needs threads
+of its own takes them from threads.DaemonPool, for the same reason.
 """
 
 import sys
 import threading
 from collections.abc import Callable, Iterable
-from concurrent.futures import thread as pools
 from contextlib import suppress
 from typing import Any
 
@@ -107,13 +107,9 @@ def run[T](
 def leave_behind() -> None:
     """Get ready to end the program while jobs may still be running.
 
-    From then on what daemon threads print, warn or log is dropped, and thread pools that they
-    have started do not hold up the end.
+    From then on what daemon threads print, warn or log is dropped.
     """
     sys.stdout, sys.stderr = _Quiet(sys.stdout), _Quiet(sys.stderr)
-    # Python does not wait for daemon threads, but it does wait for the workers of every thread
-    # pool, and there is no public way to stop that. This hook runs before the one that waits.
-    threading._register_atexit(_forget_daemon_workers)
 
 
 class _Quiet:
@@ -131,11 +127,3 @@ class _Quiet:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._stream, name)
-
-
-def _forget_daemon_workers() -> None:
-    with suppress(AttributeError), pools._global_shutdown_lock:
-        pools._shutdown = True  # no new workers from here on, the next hook says the same
-        for worker in list(pools._threads_queues):
-            if worker.daemon:  # a pool takes this over from the thread that started it
-                del pools._threads_queues[worker]
