@@ -425,7 +425,7 @@ def test_another_thread_can_end_it_while_a_stream_is_opening(stream, server, mpv
 
 
 @needs_mpv
-def test_there_is_no_picture_while_mpv_is_still_getting_to_the_position(stream, server, fast, mpv):
+def test_nothing_is_reported_while_mpv_is_still_getting_to_the_position(stream, server, mpv):
     positions, pictures = [], []
     running = Running(
         [stream("hang"), stream()],
@@ -433,11 +433,12 @@ def test_there_is_no_picture_while_mpv_is_still_getting_to_the_position(stream, 
         on_progress=lambda position, duration: positions.append(position),
         on_picture=lambda: pictures.append(True),
     )
-    running.wait_until(lambda: server.stuck.is_set() and positions)
+    running.wait_until(server.stuck.is_set)
 
-    running.end()
+    mpv("quit")
 
-    assert positions == [pytest.approx(CUT + SEGMENT, abs=0.2)]
+    assert running.result.result(timeout=20) is Ending.STOPPED
+    assert positions == []
     assert pictures == []
 
 
@@ -640,3 +641,94 @@ def test_an_end_asked_for_as_the_last_stream_fails_is_not_an_error(fake_mpv, mon
     monkeypatch.setattr(player, "_play_stream", fail)
 
     assert play(ANY, "Test", stop=stop) is Ending.STOPPED
+
+
+class Watching(Running):
+    """play() in the background with what it reports, while the test is the viewer."""
+
+    def __init__(self, mpv, streams, start=20.0, paused=False):
+        self.log = Log()
+        super().__init__(
+            streams, start=start, on_progress=self.log.progress, on_stream=self.log.stream
+        )
+        self.wait_until(lambda: self.log.positions)
+        if paused:
+            mpv("set_property", "pause", True)
+            self.wait_until(lambda: mpv("get_property", "core-idle"))
+
+
+@needs_mpv
+@pytest.mark.parametrize("paused", [False, True], ids=["playing", "paused"])
+def test_a_jump_past_the_end_that_is_refused_never_counts(paused, stream, mpv):
+    watching = Watching(mpv, [stream()], paused=paused)
+
+    mpv("seek", 600)  # what Shift+PageUp does
+    watching.wait_until(lambda: watching.log.positions[-1] > 40)  # where mpv goes back to
+    watching.end()
+
+    assert max(watching.log.positions) < 60
+
+
+@needs_mpv
+@pytest.mark.parametrize(
+    ("name", "paused"),
+    [("full.m3u8", False), ("full.m3u8", True), ("video.m3u8", True)],
+    ids=["playing", "paused", "paused, nothing more to report"],
+)
+def test_a_jump_that_works_counts(name, paused, stream, mpv):
+    watching = Watching(mpv, [stream(name=name)], paused=paused)
+
+    mpv("seek", 110, "absolute")
+
+    watching.wait_until(lambda: watching.log.positions[-1] >= 110)
+    watching.end()
+    assert watching.log.positions[-1] < 115
+
+
+@needs_mpv
+@pytest.mark.parametrize("paused", [False, True], ids=["playing", "paused"])
+def test_a_jump_that_ends_the_file_at_once_finishes_the_episode(paused, stream, mpv):
+    watching = Watching(mpv, [stream(), stream()], start=100, paused=paused)
+
+    mpv("seek", 60)
+
+    assert watching.result.result(timeout=20) is Ending.FINISHED
+    assert watching.log.positions[-1] == pytest.approx(LENGTH, abs=0.5)
+    assert watching.log.servers == ["good"]
+
+
+@needs_mpv
+@pytest.mark.parametrize("paused", [False, True], ids=["playing", "paused"])
+def test_a_jump_does_not_count_before_mpv_has_arrived(paused, stream, server, mpv):
+    watching = Watching(mpv, [stream("hang")], paused=paused)
+
+    mpv("seek", 110, "absolute")
+    watching.wait_until(server.stuck.is_set)  # and mpv stays on its way
+    mpv("quit")
+
+    assert watching.result.result(timeout=20) is Ending.STOPPED
+    assert max(watching.log.positions) < 30
+
+
+@needs_mpv
+def test_a_jump_into_a_part_that_does_not_load_is_not_the_end(stream, mpv):
+    watching = Watching(mpv, [stream("cut"), stream()])
+    log = watching.log
+
+    mpv("seek", 100, "absolute-percent")
+    watching.wait_until(lambda: len(log.servers) == 2 and len(log.positions) > log.switched_at[1])
+    watching.end()
+
+    assert log.servers == ["cut", "good"]
+    assert max(log.positions) < 30  # the next stream goes on from before the jump
+
+
+@needs_mpv
+def test_a_subtitle_that_does_not_load_does_not_spoil_a_jump_to_the_end(stream, mpv):
+    missing = Subtitle(stream(name="missing.vtt").url, "en", "English")
+    watching = Watching(mpv, [stream(subtitles=(missing,))], start=100)
+    watching.wait_until(lambda: watching.log.positions[-1] > 101)  # it has failed by then
+
+    mpv("seek", 60)
+
+    assert watching.result.result(timeout=20) is Ending.FINISHED
