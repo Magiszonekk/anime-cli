@@ -779,17 +779,11 @@ async def test_a_failed_refresh_keeps_the_episodes(world):
         await until(pilot, lambda: "↻" not in screen_text(pilot.app))
 
 
+def jobs_running():
+    return any(thread.name == "anime-job" for thread in threading.enumerate())
+
+
 async def test_the_screen_can_be_left_while_it_is_loading(world):
-    answered = threading.Event()
-    episodes = world.site.episodes
-
-    def noting_the_answer(anime, audio=Audio.SUB):
-        try:
-            return episodes(anime, audio)
-        finally:
-            answered.set()
-
-    world.site.episodes = noting_the_answer
     world.site.responds.clear()
     async with world.start().run_test(size=NARROW, notifications=True) as pilot:
         pilot.app.open_title(FRIEREN)
@@ -798,8 +792,8 @@ async def test_the_screen_can_be_left_while_it_is_loading(world):
         await pilot.press("escape")
         await until(pilot, lambda: isinstance(pilot.app.screen, HomeScreen))
         world.site.responds.set()
-        await until(pilot, answered.is_set)
-        await pilot.pause(0.05)
+        await until(pilot, lambda: not jobs_running())  # they have handed over what they got
+        await pilot.pause()
 
         assert isinstance(pilot.app.screen, HomeScreen)
         assert not pilot.app._notifications

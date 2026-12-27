@@ -80,8 +80,6 @@ class TitleScreen(Screen[None]):
         #about {
             width: 40%;
             max-width: 72;
-            padding-left: 1;
-            scrollbar-size-vertical: 1;
             border-left: solid $foreground 30%;
             &:ansi { border-left: solid $foreground; }
         }
@@ -161,7 +159,7 @@ class TitleScreen(Screen[None]):
             case "info":
                 return not (wide or info or empty)
             case "episodes":
-                return info and not empty
+                return info
             case "about":
                 return wide or info or empty
             case "audio":
