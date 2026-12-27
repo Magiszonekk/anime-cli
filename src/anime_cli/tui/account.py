@@ -54,6 +54,10 @@ WRONG_ADDRESS = (
 class _Attempt:
     """A login attempt that one thread makes and another can give up at any time."""
 
+    # One is made at a time. One that has been given up still listens for a moment after its
+    # check, and to the next one the port would look taken.
+    _making = threading.Lock()
+
     def __init__(self) -> None:
         self.login: LoginAttempt | None = None  # once it is made
         self._given_up = False
@@ -61,13 +65,16 @@ class _Attempt:
 
     def make(self, client_id: str) -> LoginAttempt | None:
         """Make the attempt. Blocks. Returns None if it was given up meanwhile."""
-        login = LoginAttempt(client_id)
-        with self._lock:
-            if self._given_up:
-                login.close()  # nobody else will ever hear of it, and it would keep the port
+        with self._making:
+            if self._given_up:  # while it waited for its turn, nothing is left to ask
                 return None
-            self.login = login
-        return login
+            login = LoginAttempt(client_id)
+            with self._lock:
+                if self._given_up:
+                    login.close()  # nobody else will hear of it, and it would keep the port
+                    return None
+                self.login = login
+            return login
 
     def give_up(self) -> None:
         """Close the attempt, now or as soon as it is made.

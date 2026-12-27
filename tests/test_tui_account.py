@@ -40,6 +40,7 @@ class MalHandler(Handler):
     def do_GET(self):
         site, path = self.server, urlsplit(self.path).path
         if path == "/v2/anime/ranking":  # how a Client ID is checked
+            site.checked.append(path)
             site.checking.set()
             site.checks.wait(60)
         if path.startswith("/v2/users/@me") or path == TITLE:
@@ -72,6 +73,7 @@ class MalSite(Site):
         super().__init__()
         self.RequestHandlerClass = MalHandler
         self.checking = threading.Event()
+        self.checked = []  # a mark for every check of a Client ID
         self.down = False  # only the part with the account
         # Cleared to make a part of it slow.
         self.checks, self.account, self.exchanges = (threading.Event() for _ in range(3))
@@ -676,6 +678,61 @@ async def test_an_attempt_that_is_ready_after_the_window_has_closed_is_closed(
 
 
 @pytest.mark.anyio
+async def test_a_login_given_up_while_connecting_leaves_the_port_to_the_next(
+    site, start, monkeypatch
+):
+    made, next_one_made = [], threading.Event()
+    make = login.LoginAttempt.__init__
+
+    def make_and_dawdle(attempt, client_id):
+        make(attempt, client_id)
+        made.append(attempt)
+        if len(made) > 1:
+            next_one_made.set()
+        else:
+            # It has the port now. Give the next one time to find that out, which it cannot
+            # do while it waits for its turn.
+            next_one_made.wait(1)
+
+    monkeypatch.setattr(login.LoginAttempt, "__init__", make_and_dawdle)
+    save_client_id()
+    app = start()
+    async with app.run_test() as pilot:
+        await open_window(pilot, "log-in")
+        await pilot.press("enter")
+        await until(pilot, lambda: made, "the first attempt")
+        await pilot.press("escape")
+
+        await open_window(pilot, "log-in")
+        await log_in_until_the_address(pilot)
+
+        assert "in use" not in text_of(app, "#paste-hint")
+        await allow(site, app)
+        await wait_for(pilot, "Logged in as tester.")
+
+
+@pytest.mark.anyio
+async def test_the_window_stays_usable_while_a_login_waits_for_the_one_before(site, start):
+    save_client_id()
+    app = start()
+    async with app.run_test() as pilot:
+        await open_window(pilot, "log-in")
+        site.checks.clear()  # MyAnimeList stalls
+        await pilot.press("enter")
+        await until(pilot, site.checking.is_set, "the check")
+        for _ in range(3):  # it takes too long: give up and try again
+            await pilot.press("escape")
+            await open_window(pilot, "log-in")
+            await pilot.press("enter")
+            await wait_for(pilot, "Connecting to MyAnimeList")
+
+        site.checks.set()
+
+        await on(pilot, "pasted")
+        assert len(site.checked) == 2  # the first one, and the one that is still wanted
+
+
+@pytest.mark.anyio
 async def test_a_second_enter_does_not_cancel_a_login_that_is_starting(site, start):
     save_client_id()
     app = start()
@@ -803,10 +860,10 @@ hangs_at = sys.argv[2]
 site = MalSite()
 site.point_the_program_here(setattr)
 browsed = threading.Event()
-if hangs_at == "check":
+if hangs_at in ("check", "queued"):
     site.checks.clear()
 site.exchanges.clear()
-hung = {"check": site.checking, "answer": browsed, "tokens": site.asked_for_tokens}[hangs_at]
+hung = {"answer": browsed, "tokens": site.asked_for_tokens}.get(hangs_at, site.checking)
 
 def browse(url):
     browsed.set()
@@ -820,13 +877,19 @@ login._start_browser = browse
 save_client_id(CLIENT_ID)
 
 
-async def quit_while_it_hangs(pilot):
+async def log_in(pilot):
     await pilot.press("a")
     while getattr(pilot.app.focused, "id", None) != "log-in":
         await pilot.pause(0.01)
     await pilot.press("enter")
+
+async def quit_while_it_hangs(pilot):
+    await log_in(pilot)
     while not hung.is_set():
         await pilot.pause(0.01)
+    if hangs_at == "queued":  # a second attempt waits for the first one
+        await pilot.press("escape")
+        await log_in(pilot)
     Path(sys.argv[3]).write_text(str(time.time()))
     await pilot.press("ctrl+q")
 
@@ -838,7 +901,7 @@ sys.exit(tui.run(History()))
 """
 
 
-@pytest.mark.parametrize("hangs_at", ["check", "answer", "tokens"])
+@pytest.mark.parametrize("hangs_at", ["check", "queued", "answer", "tokens"])
 def test_quitting_does_not_wait_for_a_login(tmp_path, hangs_at):
     program = tmp_path / "program.py"
     program.write_text(PROGRAM)
