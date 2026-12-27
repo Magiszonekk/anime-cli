@@ -842,6 +842,43 @@ async def test_save_after_the_client_id_was_entered_elsewhere_goes_on(start, bro
         assert browser.opened == []
 
 
+@pytest.mark.anyio
+async def test_a_change_of_the_account_moves_the_window_once_and_the_name_follows(
+    site, start, monkeypatch
+):
+    steps = []
+    show = AccountScreen._show_step
+
+    def show_and_note(screen, step, *focus):
+        steps.append(step)
+        show(screen, step, *focus)
+
+    monkeypatch.setattr(AccountScreen, "_show_step", show_and_note)
+    app = start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await open_window(pilot, "client-id")
+        await paste(pilot, CLIENT_ID)
+        await pilot.press("enter")
+        await on(pilot, "log-in")
+        await log_in_until_the_address(pilot)
+        site.account.clear()  # the name and the list are slow
+        await allow(site, app)
+        await on(pilot, "close")
+        await pilot.pause()  # the first news of the new account is in
+        assert "Logged in." in screen_text(app)
+        site.account.set()
+        await wait_for(pilot, "Logged in as tester.")
+
+        await pilot.click("#log-out")
+        await wait_for(pilot, "Logged out.")
+        await pilot.press("escape")
+        save_login(site)  # `anime login` in another terminal
+        await open_window(pilot, "close")
+        await wait_for(pilot, "Logged in as tester.")
+
+        assert steps == ["client", "offer", "login", "account", "offer", "account"]
+
+
 # Quits while MyAnimeList keeps it waiting, and notes when it was told to.
 PROGRAM = """
 import asyncio, os, sys, threading, time
