@@ -14,6 +14,7 @@ from anime_cli.history import Entry, Progress
 from anime_cli.library import Title
 from anime_cli.mal import Airing, ListState, MalTitle
 from anime_cli.models import Anime, Episode
+from anime_cli.session import episode_suffix
 from anime_cli.text import clock, printable
 
 
@@ -77,12 +78,14 @@ def describe_unfinished(title: Title) -> str:
     hold = ", on hold" if title.status and title.status.state is ListState.ON_HOLD else ""
     if title.last is None:
         return f"{name}, not started{hold}"
-    number = out_of(title.last.episode, title.episode_count)
-    return f"{name}, episode {number}, {_state(title.last)}{hold}"
+    total = title.episode_count
+    number = "" if total == 1 else f", episode {out_of(title.last.episode, total)}"  # a film
+    return f"{name}{number}, {_state(title.last)}{hold}"
 
 
 def describe_new(title: Title, episodes: Sequence[Episode]) -> str:
-    return f"{printable(title.anime.title)}, {episode_range(episodes)}"
+    which = "" if title.episode_count == 1 else f", {episode_range(episodes)}"
+    return f"{printable(title.anime.title)}{which}"
 
 
 def describe_episode(episode: Episode, progress: Progress | None, elsewhere: bool) -> str:
@@ -95,7 +98,8 @@ def describe_episode(episode: Episode, progress: Progress | None, elsewhere: boo
 
 def describe_entry(entry: Entry) -> str:
     title = printable(entry.anime.title)
-    return f"{title}, episode {entry.last.episode:g}, {_state(entry.last)}"
+    number = episode_suffix(entry.anime, Episode(entry.last.episode))
+    return f"{title}{number}, {_state(entry.last)}"
 
 
 def _state(progress: Progress) -> str:

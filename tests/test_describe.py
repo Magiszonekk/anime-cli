@@ -4,7 +4,7 @@ import pytest
 from fakes import FRIEREN, on_mal, watched
 
 from anime_cli import describe
-from anime_cli.history import Progress
+from anime_cli.history import Entry, Progress
 from anime_cli.library import Title
 from anime_cli.mal import Airing
 from anime_cli.models import Anime, Audio, Episode
@@ -106,6 +106,28 @@ def test_an_episode_line_with_its_name_and_state():
         describe.describe_episode(episode, progress(754), False)
         == "3  Killing Magic  [stopped at 12:34]"
     )
+
+
+@pytest.mark.parametrize(
+    ("left_at", "state"), [(754, "stopped at 12:34"), (1400, "watched")], ids=["half", "whole"]
+)
+def test_a_film_is_named_without_an_episode_number(left_at, state):
+    film = replace(FRIEREN, kind="MOVIE", episode_count=1)
+    last = replace(progress(left_at), episode=1)
+    title = Title(film, Audio.SUB, last, 0, None)
+
+    assert describe.describe_entry(Entry(film, Audio.SUB, last, 0)) == f"Frieren, {state}"
+    assert describe.describe_unfinished(title) == f"Frieren, {state}"
+    assert describe.describe_new(title, [Episode(1)]) == "Frieren"
+
+
+def test_a_film_is_known_by_the_count_on_mal_too():
+    site_does_not_say = replace(FRIEREN, episode_count=None)
+    listed = on_mal(replace(FRIEREN, episode_count=1), listed=watched("on_hold", 0))
+    last = replace(progress(754), episode=1)
+    title = Title(site_does_not_say, Audio.SUB, last, 0, listed)
+
+    assert describe.describe_unfinished(title) == "Frieren, stopped at 12:34, on hold"
 
 
 def test_a_title_that_was_not_started():
