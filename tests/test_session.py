@@ -233,3 +233,35 @@ def test_a_position_that_cannot_be_saved_at_the_end_is_an_error(site, history, t
 
     with pytest.raises(HistoryError, match="the disk is full"):
         session.play(session.episode(1))
+
+
+def test_a_save_that_fails_slowly_is_not_tried_again_right_away(
+    site, history, tracker, monkeypatch
+):
+    now = 0.0
+    tries = []
+
+    class Locked:
+        progress = history.progress
+
+        def record(self, *args):
+            nonlocal now
+            tries.append(now)
+            now += 5  # waiting for the database
+            raise HistoryError("Cannot use the watch history: database is locked.")
+
+    def play(streams, title, start, on_progress, **kwargs):
+        nonlocal now
+        for _ in range(9):
+            now += 1
+            on_progress(600 + now, LENGTH)
+        return player.Ending.STOPPED
+
+    monkeypatch.setattr("anime_cli.session.time.monotonic", lambda: now)
+    monkeypatch.setattr(player, "play", play)
+    session = Session(site, Locked(), tracker, FRIEREN)
+
+    with pytest.raises(HistoryError):
+        session.play(session.episode(1))
+
+    assert len(tries) == 2  # once while playing, and once at the end

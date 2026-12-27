@@ -116,9 +116,9 @@ class Session:
 
             def save() -> None:
                 nonlocal saved_at
-                saved_at = time.monotonic()
                 with suppress(HistoryError):  # the episode goes on, the next save tries again
                     record()
+                saved_at = time.monotonic()  # a failure can have taken seconds, do not retry yet
 
             def progressed(new_position: float, new_duration: float | None) -> None:
                 nonlocal position, duration
