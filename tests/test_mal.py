@@ -276,3 +276,121 @@ def test_errors(answer, error, message):
     with pytest.raises(error, match=message) as caught:
         mal.progress(1)
     assert caught.type is error
+
+
+WITHOUT = object()
+
+
+def odd(mal_id=1, listed=LISTED, **fields):
+    """An entry of a list. A field that is ``WITHOUT`` is left out."""
+    entry = item(mal_id, f"Title {mal_id}") | {"list_status": listed}
+    node = entry["node"] | fields
+    entry["node"] = {name: value for name, value in node.items() if value is not WITHOUT}
+    return {name: value for name, value in entry.items() if value is not WITHOUT}
+
+
+ODD_ENTRIES = {
+    "no number of episodes": odd(num_episodes=WITHOUT),
+    "a new airing status": odd(status="cancelled"),
+    "no title": odd(title=WITHOUT),
+    "a title that is no text": odd(title=None),
+    "no media type": odd(media_type=WITHOUT),
+    "a score that is no number": odd(mean="great"),
+    "a date that is no text": odd(end_date=2026),
+    "a start that is no text": odd(start_date=2026),
+    "a year that is no number": odd(start_season={"year": "soon", "season": "fall"}),
+    "no status on the list": odd(listed=WITHOUT),
+    "an empty status on the list": odd(listed=None),
+    "a new state on the list": odd(listed=LISTED | {"status": "paused"}),
+    "no count on the list": odd(listed=LISTED | {"num_episodes_watched": None}),
+    "no date on the list": odd(listed=LISTED | {"updated_at": "soon"}),
+    "not an object": "gone",
+}
+
+
+@pytest.mark.parametrize("entry", ODD_ENTRIES.values(), ids=ODD_ENTRIES)
+def test_entry_that_cannot_be_read_is_left_out_of_the_list(entry):
+    good = item(2, "Good") | {"list_status": LISTED}
+    mal, _ = open_mal(page(entry, good))
+
+    assert [title.anime.title for title in mal.my_list()] == ["Good"]
+
+
+@pytest.mark.parametrize("entry", ODD_ENTRIES.values(), ids=ODD_ENTRIES)
+def test_list_of_which_nothing_can_be_read_is_an_error(entry):
+    mal, _ = open_mal(page(entry, entry))
+
+    with pytest.raises(MalError, match="unexpected way"):
+        mal.my_list()
+
+
+def test_entry_that_cannot_be_read_is_left_out_of_a_season():
+    broken = ODD_ENTRIES["a new airing status"]
+    mal, _ = open_mal(page(broken, item(2, "Good")))
+
+    assert [title.anime.title for title in mal.season(2026, "fall")] == ["Good"]
+
+
+def test_season_with_nothing_to_show_is_not_an_error():
+    broken = ODD_ENTRIES["a new airing status"]
+    mal, _ = open_mal(page(broken, item(2, "Song", media_type="music")))
+
+    assert mal.season(2026, "fall") == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [None, "maintenance", [], {}, {"data": None}, {"data": [], "paging": None}],
+    ids=["null", "text", "list", "no data", "data is null", "paging is null"],
+)
+@pytest.mark.parametrize(
+    "call",
+    [MyAnimeList.my_list, lambda mal: mal.season(2026, "fall")],
+    ids=["my_list", "season"],
+)
+def test_page_that_cannot_be_read_is_an_error(call, answer):
+    mal, _ = open_mal(httpx.Response(200, json=answer))
+
+    with pytest.raises(MalError, match="unexpected way"):
+        call(mal)
+
+
+@pytest.mark.parametrize("following", ["http://[::1", "http://host:port/", 5, ["a"]])
+def test_next_page_that_is_no_address_is_an_error(following):
+    mal, _ = open_mal(page(item(1, "A"), following=following))
+
+    with pytest.raises(MalError, match="unexpected way"):
+        mal.season(2026, "fall")
+
+
+CALLS = {
+    "user_name": MyAnimeList.user_name,
+    "progress": lambda mal: mal.progress(1),
+    "details": lambda mal: mal.details(1),
+    "update": lambda mal: mal.update(1, {"num_watched_episodes": 1}),
+}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [None, "maintenance", [], {}, {"name": None, "num_episodes": "many", "status": "x"}],
+    ids=["null", "text", "list", "empty", "wrong values"],
+)
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+def test_answer_that_cannot_be_read_is_an_error(call, answer):
+    mal, _ = open_mal(httpx.Response(200, json=answer))
+
+    with pytest.raises(MalError, match="unexpected way") as caught:
+        call(mal)
+    assert caught.type is MalError
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"synopsis": 5}, {"genres": [{"id": 1}]}, {"studios": [{"name": None}]}, {"genres": "x"}],
+)
+def test_description_that_cannot_be_read_is_an_error(fields):
+    mal, _ = open_mal(httpx.Response(200, json=item(1, "A", **fields)["node"]))
+
+    with pytest.raises(MalError, match="unexpected way"):
+        mal.details(1)

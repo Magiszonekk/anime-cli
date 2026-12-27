@@ -1,6 +1,7 @@
 """The MyAnimeList API. Public data only needs a Client ID, the user's list needs a login."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
@@ -20,6 +21,9 @@ NOT_SHOWS = ("music", "pv", "cm")  # music videos, trailers and commercials
 TITLE_FIELDS = (
     "alternative_titles,media_type,num_episodes,start_season,start_date,end_date,status,mean"
 )
+_UNEXPECTED = "MyAnimeList answered in an unexpected way. Try again later."
+# What reading an answer can raise when it is not in the expected shape.
+_ODD = (AttributeError, KeyError, TypeError, ValueError, httpx.InvalidURL)
 
 
 class MalError(Exception):
@@ -136,15 +140,14 @@ class MyAnimeList:
                 "fields": f"{TITLE_FIELDS},nsfw",
             },
         )
-        titles = [
-            _title(node)
-            for node in (item["node"] for item in items)
-            if node["media_type"] not in NOT_SHOWS and node.get("nsfw") != "black"
-        ]
+        with _reading():
+            titles = [title for title in _each(items, _show) if title]
         return sorted(titles, key=lambda title: title.start_season != (year, name))
 
     def user_name(self) -> str:
-        return self._request("GET", "users/@me")["name"]
+        answer = self._request("GET", "users/@me")
+        with _reading():
+            return _text(answer["name"])
 
     def my_list(self) -> list[MalTitle]:
         """Return everything on the user's list."""
@@ -156,7 +159,10 @@ class MyAnimeList:
                 "fields": f"{TITLE_FIELDS},list_status{{is_rewatching}}",
             },
         )
-        return [_title(item["node"], item["list_status"]) for item in items]
+        with _reading():
+            return _each(
+                items, lambda item: _title(item["node"], _list_status(item["list_status"]))
+            )
 
     def progress(
         self, mal_id: int, timeout: float | None = None
@@ -168,23 +174,28 @@ class MyAnimeList:
         fields = "num_episodes,my_list_status{is_rewatching}"
         limit = httpx.USE_CLIENT_DEFAULT if timeout is None else timeout
         node = self._request("GET", f"anime/{mal_id}", params={"fields": fields}, timeout=limit)
-        listed = node.get("my_list_status")
-        return _list_status(listed) if listed else None, node["num_episodes"] or None
+        with _reading():
+            listed = node.get("my_list_status")
+            total = int(node["num_episodes"] or 0) or None  # 0 means unknown
+            return _list_status(listed) if listed else None, total
 
     def details(self, mal_id: int) -> Details:
         """Return the description of a title."""
         fields = f"{TITLE_FIELDS},synopsis,genres,studios"
         node = self._request("GET", f"anime/{mal_id}", params={"fields": fields})
-        return Details(
-            title=_title(node),
-            synopsis=node.get("synopsis") or None,
-            genres=_names(node.get("genres")),
-            studios=_names(node.get("studios")),
-        )
+        with _reading():
+            return Details(
+                title=_title(node),
+                synopsis=_optional(node.get("synopsis") or None, _text),
+                genres=_names(node.get("genres")),
+                studios=_names(node.get("studios")),
+            )
 
     def update(self, mal_id: int, changes: Mapping[str, str | int]) -> ListStatus:
         """Change a title on the user's list, or add it. Returns its status afterwards."""
-        return _list_status(self._request("PATCH", f"anime/{mal_id}/my_list_status", data=changes))
+        answer = self._request("PATCH", f"anime/{mal_id}/my_list_status", data=changes)
+        with _reading():
+            return _list_status(answer)
 
     def _items(self, url: str, params: Mapping[str, str | int]) -> Iterator[dict[str, Any]]:
         """Yield the items of a list from all its pages."""
@@ -211,46 +222,88 @@ class MyAnimeList:
         try:
             return response.json()
         except ValueError as error:
-            raise MalError("MyAnimeList answered in an unexpected way. Try again later.") from error
+            raise MalError(_UNEXPECTED) from error
 
 
-def _title(node: dict[str, Any], listed: dict[str, Any] | None = None) -> MalTitle:
+@contextmanager
+def _reading() -> Iterator[None]:
+    """Turn what an answer in an unexpected shape causes into a MalError."""
+    try:
+        yield
+    except _ODD as error:
+        raise MalError(_UNEXPECTED) from error
+
+
+def _each[T](items: Iterable[Any], read: Callable[[Any], T]) -> list[T]:
+    """Read the entries of a list. One that cannot be read is left out, so that it does not cost
+    the user all the others. Raises if none of them can be read."""
+    found: list[T] = []
+    failure = None
+    for item in items:
+        try:
+            found.append(read(item))
+        except _ODD as error:
+            failure = error
+    if failure and not found:
+        raise failure
+    return found
+
+
+def _show(item: dict[str, Any]) -> MalTitle | None:
+    """Read an entry of a season, None for what is not a show or is for adults only."""
+    node = item["node"]
+    if node["media_type"] in NOT_SHOWS or node.get("nsfw") == "black":
+        return None
+    return _title(node)
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"a text was expected, not {type(value).__name__}")
+    return value
+
+
+def _optional[T](value: object, read: Callable[[Any], T]) -> T | None:
+    return None if value is None else read(value)
+
+
+def _title(node: dict[str, Any], listed: ListStatus | None = None) -> MalTitle:
     season = node.get("start_season")
     return MalTitle(
         anime=_anime(node),
         airing=Airing(node["status"]),
         start_season=(season["year"], season["season"]) if season else None,
-        start_date=node.get("start_date"),
-        end_date=node.get("end_date"),
-        score=node.get("mean"),
-        listed=_list_status(listed) if listed else None,
+        start_date=_optional(node.get("start_date"), _text),
+        end_date=_optional(node.get("end_date"), _text),
+        score=_optional(node.get("mean"), float),
+        listed=listed,
     )
 
 
 def _names(entries: list[dict[str, Any]] | None) -> tuple[str, ...]:
-    return tuple(entry["name"] for entry in entries or ())
+    return tuple(_text(entry["name"]) for entry in entries or ())
 
 
 def _anime(node: dict[str, Any]) -> Anime:
-    main_title = node["title"]
-    title = (node.get("alternative_titles") or {}).get("en") or main_title
+    main_title = _text(node["title"])
+    title = _text((node.get("alternative_titles") or {}).get("en") or main_title)
     kind = node["media_type"]
     return Anime(
         provider="myanimelist",
         provider_id=str(node["id"]),
         title=title,
-        mal_id=node["id"],
+        mal_id=int(node["id"]),
         alt_titles=() if title == main_title else (main_title,),
         kind=None if kind == "unknown" else kind.replace("_", " ").upper(),
-        year=(node.get("start_season") or {}).get("year"),
-        episode_count=node["num_episodes"] or None,  # 0 means unknown
+        year=_optional((node.get("start_season") or {}).get("year"), int),
+        episode_count=int(node["num_episodes"] or 0) or None,  # 0 means unknown
     )
 
 
 def _list_status(listed: dict[str, Any]) -> ListStatus:
     return ListStatus(
         state=ListState(listed.get("status") or "watching"),  # the documentation allows null
-        watched=listed["num_episodes_watched"],
+        watched=int(listed["num_episodes_watched"]),
         updated_at=datetime.fromisoformat(listed["updated_at"]).timestamp(),
         is_rewatching=listed.get("is_rewatching", False),
     )
