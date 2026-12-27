@@ -24,6 +24,7 @@ from anime_cli import login, mal
 from anime_cli.credentials import client_id_path, write_private
 from anime_cli.login import (
     LoginAttempt,
+    account_since,
     is_logged_in,
     log_in,
     log_out,
@@ -52,7 +53,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.answer(400, {"message": "Invalid client id", "error": "bad_request"})
         elif self.allowed():
-            self.answer(200, {"id": 1, "name": "tester"})
+            if address.path == "/v2/users/@me":
+                site.asked_for_name.set()
+                site.gives_names.wait(5)
+            self.answer(200, {"id": 1, "name": site.name})
         else:
             self.answer(401, {"error": "invalid_token"})
 
@@ -136,6 +140,10 @@ class Site(ThreadingHTTPServer):
         self.changes = []  # who has changed the list
         self.asked = []  # how the requests for the list were signed
         self.others = set()  # other signatures that are good, of other accounts
+        self.name = "tester"  # of whoever logs in
+        self.asked_for_name = threading.Event()
+        self.gives_names = threading.Event()  # cleared to make it slow
+        self.gives_names.set()
 
     def handle_error(self, request, client_address):
         if not isinstance(sys.exception(), ConnectionError):  # some programs do not wait
@@ -1302,3 +1310,101 @@ def test_request_waits_for_a_renewal_no_longer_than_for_its_own_answer(site, tok
         assert saved_token()["refresh"] == "refresh-2"
         assert account.user_name() == "tester"
     assert site.renewals == ["refresh-1"]
+
+
+def account_path():
+    return token_path().with_name("mal-account.json")
+
+
+def log_in_as(site, name):
+    """Log in with an attempt of its own, as the user of this name."""
+    site.name = name
+    attempt = LoginAttempt(CLIENT_ID)
+    try:
+        assert attempt.paste(redirect(site, attempt))
+        assert attempt.wait()
+    finally:
+        attempt.close()
+
+
+def test_account_since_is_when_another_account_took_over(site):
+    log_in_as(site, "first")
+    assert account_since() == 0.0  # what was watched before the first login belongs on its list
+    log_out()
+    log_in_as(site, "first")
+    assert account_since() == 0.0
+
+    before = time.time()
+    log_out()  # which forgets the token, not whose it was
+    log_in_as(site, "second")
+    switched = account_since()
+    assert before <= switched <= time.time()
+    log_in_as(site, "second")
+    assert account_since() == switched
+
+    assert stat.S_IMODE(account_path().stat().st_mode) == 0o600
+    assert set(saved_token()) == {"access", "refresh", "renew_at"}  # 0.2.0 takes no more
+
+
+@pytest.mark.parametrize(
+    "content", [None, "", "{}", "[]", '{"name": "a"}', '{"name": "a", "since": "x"}']
+)
+def test_account_that_cannot_be_read_never_took_over(content):
+    if content is None:
+        account_path().mkdir(parents=True)
+    else:
+        write_private(account_path(), content)
+
+    assert account_since() == 0.0
+
+
+def test_new_token_is_never_seen_with_the_old_moment(site, monkeypatch):
+    log_in_as(site, "first")
+    write = login.write_private
+    moments = []
+
+    def look_then_write(path, text):
+        if path == token_path():
+            moments.append(account_since())  # what goes with the new token from now on
+        write(path, text)
+
+    monkeypatch.setattr(login, "write_private", look_then_write)
+    log_in_as(site, "second")
+
+    assert moments == [account_since()]
+    assert moments[0] > 0
+
+
+def test_login_whose_account_cannot_be_asked_for_is_not_saved(site, attempt):
+    site.hates_all = True  # the token is given out, the name is not
+    attempt.paste(redirect(site, attempt))
+
+    with pytest.raises(MalError):
+        attempt.wait()
+    assert not is_logged_in()
+    assert not account_path().exists()
+
+
+def test_close_does_not_wait_for_the_name(site, worker, attempt):
+    site.gives_names.clear()
+    waiting = worker.submit(attempt.wait)
+    attempt.paste(redirect(site, attempt))
+    assert site.asked_for_name.wait(2)
+
+    attempt.close()
+
+    assert waiting.result(0.5) is False
+    site.gives_names.set()
+    assert not is_logged_in()
+    assert not account_path().exists()
+
+
+def test_login_that_cannot_be_saved_is_said(site, attempt, monkeypatch):
+    def full_disk(path, text):
+        raise OSError("No space left")
+
+    monkeypatch.setattr(login, "write_private", full_disk)
+    attempt.paste(redirect(site, attempt))
+
+    with pytest.raises(MalError, match=r"Could not save your login: No space left\."):
+        attempt.wait()

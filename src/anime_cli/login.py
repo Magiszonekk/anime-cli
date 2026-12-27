@@ -40,6 +40,8 @@ RENEW_AFTER = 24 * 60 * 60  # seconds
 # the second while the login is renewed, which takes a request.
 _FILE_LOCK = "mal-token.lock"
 _RENEWAL_LOCK = "mal-token.renewal.lock"
+# Next to the token too: who has logged in last, and when that last became somebody else.
+_ACCOUNT_FILE = "mal-account.json"
 # Taken together with those: on some file systems a lock file does not keep threads apart.
 _THREAD_LOCKS = {_FILE_LOCK: threading.Lock(), _RENEWAL_LOCK: threading.Lock()}
 _EXIT_WAIT = 5.0  # seconds that the end of the program waits for a renewal at most
@@ -92,7 +94,30 @@ def account_since() -> float:
 
     What was watched before that moment is not meant for the list of this account.
     """
-    return 0.0
+    account = _saved_account()
+    return 0.0 if account is None else account[1]
+
+
+def _saved_account() -> tuple[str, float] | None:
+    """Return the name and the moment that are written down, None if they cannot be read."""
+    try:
+        saved = json.loads(token_path().with_name(_ACCOUNT_FILE).read_text())
+        return str(saved["name"]), float(saved["since"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _note_account(name: str) -> None:
+    """Write down who is logging in. Needs the file lock."""
+    before = _saved_account()
+    if before is None:
+        since = 0.0  # the first login, what was watched before it belongs on this list
+    elif before[0] == name:
+        since = before[1]
+    else:
+        since = time.time()
+    account = {"name": name, "since": since}
+    write_private(token_path().with_name(_ACCOUNT_FILE), json.dumps(account))
 
 
 def open_account(client_id: str | None = None, timeout: float = TIMEOUT) -> MyAnimeList:
@@ -185,7 +210,11 @@ class LoginAttempt:
             self._changed.wait_for(lambda: self._closed or issued.done())
             if self._closed:
                 return False
-            issued.result().save()  # inside the lock, so nothing is saved after close()
+            token, name = issued.result()
+            try:
+                token.save(name)  # inside the lock, so nothing is saved after close()
+            except OSError as error:
+                raise MalError(f"Could not save your login: {error}.") from error
         return True
 
     def close(self) -> None:
@@ -211,11 +240,17 @@ class LoginAttempt:
                 self._server.server_close()
                 self._server = None
 
-    def _exchange(self, code: str) -> "Future[_Token]":
-        """Ask for the tokens in another thread, so that close() can end wait() meanwhile."""
-        issued = DaemonPool(1).submit(self._request_token, code)
+    def _exchange(self, code: str) -> "Future[tuple[_Token, str]]":
+        """Ask for the login in another thread, so that close() can end wait() meanwhile."""
+        issued = DaemonPool(1).submit(self._request_login, code)
         issued.add_done_callback(lambda _: self._wake())
         return issued
+
+    def _request_login(self, code: str) -> "tuple[_Token, str]":
+        """Return the tokens for the code, and the name of the account that they are for."""
+        token = self._request_token(code)
+        with MyAnimeList(self._client_id, _Bearer(token.access)) as mal:
+            return token, mal.user_name()
 
     def _request_token(self, code: str) -> "_Token":
         proof = {
@@ -339,9 +374,11 @@ class _Token:
         except (ValueError, KeyError, TypeError) as error:
             raise MalError("MyAnimeList answered in an unexpected way. Try again later.") from error
 
-    def save(self) -> None:
-        """Save a new login, whatever was saved before."""
+    def save(self, name: str | None = None) -> None:
+        """Save a new login, whatever was saved before, and whose it is if that is known."""
         with _locked(_FILE_LOCK):
+            if name is not None:
+                _note_account(name)  # first, or the new token is seen with the old moment
             self._write()
 
     def save_renewed(self, replaced: Self) -> bool:
@@ -360,6 +397,17 @@ class _Token:
 
     def _write(self) -> None:
         write_private(token_path(), json.dumps(asdict(self)))
+
+
+class _Bearer(httpx.Auth):
+    """Signs requests with a token that is not saved yet."""
+
+    def __init__(self, access: str) -> None:
+        self._access = access
+
+    def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
+        request.headers["Authorization"] = f"Bearer {self._access}"
+        yield request
 
 
 class Login(httpx.Auth):
