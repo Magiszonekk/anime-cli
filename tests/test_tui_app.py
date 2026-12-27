@@ -888,6 +888,31 @@ async def test_a_notification_that_is_gone_can_come_again():
         await until(pilot, lambda: toasts(app) == ["Sent later."])
 
 
+@pytest.mark.parametrize("window", [False, True], ids=["", "a window opened meanwhile"])
+@pytest.mark.anyio
+async def test_the_screen_is_laid_out_anew_after_a_notification_has_gone(window, monkeypatch):
+    """Textual can leave it painted, which only a real terminal shows."""
+    monkeypatch.setattr(tui.AnimeApp, "NOTIFICATION_TIMEOUT", 0.5)
+    asked = []  # screens that were asked for a new layout when nothing was left to show
+    refresh = Screen.refresh
+
+    def watched(screen, *regions, **options):
+        if options.get("layout") and not screen.app._notifications:
+            asked.append(screen)
+        return refresh(screen, *regions, **options)
+
+    monkeypatch.setattr(Screen, "refresh", watched)
+    app = make_app()
+    async with app.run_test(notifications=True) as pilot:
+        app.notify("Sent later.")
+        await until(pilot, lambda: toasts(app))
+        asked.clear()
+        if window:
+            await pilot.press("a")
+
+        await until(pilot, lambda: app.screen in asked)
+
+
 @pytest.mark.anyio
 async def test_ctrl_c_says_how_to_quit_without_markup():
     app = make_app()

@@ -196,6 +196,10 @@ class AnimeApp(App[None]):
             for shown in self._notifications
         ):
             event.prevent_default()  # which would add it
+        else:
+            # Textual can leave a notification that is gone on the screen: asking for the size
+            # of a widget works out the new layout, and then the refresh finds no difference.
+            self.set_timer(new.timeout + 0.2, lambda: self.screen.refresh(layout=True))
 
     def get_system_commands(self, screen: Screen) -> Iterable[SystemCommand]:
         """What the palette offers, instead of Textual's own choice."""
