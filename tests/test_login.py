@@ -969,7 +969,7 @@ def test_token_replaced_while_the_refused_request_was_under_way_is_used(site):
         def another_request_renews_it(response):
             if response.status_code == 401:
                 site.broken = False
-                assert auth._renew(auth._token) is None
+                assert auth._renew(auth._token).result() is None
 
         account._client.event_hooks = {"response": [another_request_renews_it]}
 
@@ -1620,3 +1620,34 @@ def test_login_taken_over_during_a_renewal_stays(site, pool, unreadable):
 
         account.user_name()
     assert site.asked == ["Bearer somebody-else"]
+
+
+def test_renewal_that_failed_is_not_tried_again_by_the_same_request(site):
+    site.issued = 1
+    site.broken = True
+    save_token(access="revoked", renew_in=-1)
+    with open_account(timeout=4) as account:
+
+        def wait_until_the_renewal_has_ended(request):
+            assert site.asked_to_renew.wait(2)
+            with login._locked(login._RENEWAL_LOCK):
+                pass
+
+        account._client.event_hooks = {"request": [wait_until_the_renewal_has_ended]}
+        with pytest.raises(MalError, match="HTTP 503"):
+            account.user_name()
+    assert len(site.renewals) == 1
+
+
+def test_reason_is_kept_when_a_lock_file_cannot_be_made(monkeypatch):
+    opening = Path.open
+
+    def no_new_files_here(path, mode="r", *args, **kwargs):
+        if mode != "r":
+            raise PermissionError(13, "Permission denied")
+        return opening(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", no_new_files_here)
+
+    with pytest.raises(PermissionError):  # not that the file is missing
+        log_out()

@@ -367,8 +367,9 @@ def _open_lock(path: Path) -> IO[str]:
     try:
         return path.open("a")
     except PermissionError:
-        # A run with sudo has left it to root. Reading is enough to lock it.
-        return path.open()
+        if not path.exists():
+            raise  # it is the directory that cannot be written to
+        return path.open()  # a run with sudo has left it to root, reading is enough to lock it
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,14 +474,12 @@ class Login(httpx.Auth):
         limit = request.extensions.get("timeout", {}).get("read")
         patience = limit if limit is not None and limit < TIMEOUT else None
         issued_before = self._issued
-        unrenewed, failure = None, None  # the token that a renewal was tried for, and why not
+        unrenewed, renewal = None, None  # the token that a renewal is for, and that renewal
         token = self._token
         if time.time() >= token.renew_at:
+            unrenewed, renewal = token, self._renew(token)
             if patience is None:
-                unrenewed = token
-                failure = self._renew(token)  # if it fails, the old token may still work
-            else:
-                self._start_renewal(token)  # not waited for, the old token may do
+                renewal.result()  # if it fails, the old token may still work
         # More than one other token may have to be tried: what somebody else has saved can be
         # out of date too, and then it has to be renewed like our own.
         for more in (2, 1, 0):  # how often it can still be sent again
@@ -501,7 +500,11 @@ class Login(httpx.Auth):
                 continue
             if token != unrenewed:
                 brand_new = token is self._issued and token is not issued_before
-                failure = self._renew(token, brand_new, patience)
+                unrenewed, renewal = token, self._renew(token, brand_new)
+            try:
+                failure = renewal.result(patience)
+            except TimeoutError:
+                raise MalError("Could not reach MyAnimeList: timed out.") from None
             if failure:
                 raise failure  # the 401 would read as the end of the login, an outage is not
 
@@ -515,26 +518,17 @@ class Login(httpx.Auth):
                 self._in_use = (saved, self._in_use[1] + 1)
                 self._in_file = saved
 
-    def _renew(
-        self, old: _Token, brand_new: bool = False, patience: float | None = None
-    ) -> MalError | None:
-        """Get another token than ``old``. Returns None, or why there is none to be had.
+    def _renew(self, old: _Token, brand_new: bool = False) -> "Future[MalError | None]":
+        """Start to get another token than ``old``. The result is None, or why there is none.
 
-        A request that finds a renewal running waits for it and shares what comes of it.
+        It runs in a thread of its own: neither the patience of a request nor Ctrl+C may end
+        it. A renewal that finds one running waits for it and shares what comes of it.
         ``brand_new`` says that ``old`` was renewed for the very request that it was refused to.
-        It waits ``patience`` seconds at most. The renewal goes on then, and is saved.
         """
-        try:
-            return self._start_renewal(old, brand_new).result(patience)
-        except TimeoutError:
-            raise MalError("Could not reach MyAnimeList: timed out.") from None
-
-    def _start_renewal(self, old: _Token, brand_new: bool = False) -> "Future[MalError | None]":
-        # In a thread of its own: neither the patience of a request nor Ctrl+C may end it.
         return DaemonPool(1).submit(self._renew_in_turn, old, self._attempts, brand_new)
 
     def _renew_in_turn(self, old: _Token, attempts: int, brand_new: bool) -> MalError | None:
-        """_renew() once no other thread and no other program is renewing."""
+        """What _renew() does, once no other thread and no other program is renewing."""
         try:
             with _locked(_RENEWAL_LOCK):
                 self._follow()
