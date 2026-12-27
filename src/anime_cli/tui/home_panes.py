@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 SEASON_DELAY = 0.3  # seconds a season has to stay before it is asked for
 _ACCESS_ERRORS = (InvalidClientId, LoginRequired)  # a new Client ID or login can mend these
 _NEEDS_CLIENT_ID = "Seasons need a MyAnimeList Client ID. Press a to enter one."
+_LOG_IN_AGAIN = "MyAnimeList wants you to log in. Press a to do that."
 LISTS = (
     (ListState.PLANNED, "Planned"),
     (ListState.COMPLETED, "Completed"),
@@ -141,10 +142,10 @@ class NewPane(Pane):
     def rows(self) -> list[Row]:
         if self._found is None:
             return []
-        titles = {_key(title.anime): title for title in self.app.backend.titles()}
+        listed = {t.mal.anime.mal_id: t for t in self.app.backend.titles() if t.mal}
         rows = []
         for title, episodes in self._found.found:
-            now = titles.get(_key(title.anime), title)
+            now = listed.get(title.mal.anime.mal_id, title)
             seen = max(now.status.watched if now.status else 0, now.watched_up_to)
             if left := [episode for episode in episodes if episode.number > seen]:
                 rows.append(_new_row(replace(title, audio=now.audio), left))
@@ -167,22 +168,21 @@ class NewPane(Pane):
             self.reload()
 
     def reload(self) -> None:
-        if self.app.backend.access is not Access.ACCOUNT:
-            self._forget()
-        elif self._job is None:
-            self._error = None
-            self._job = background.run(
-                self.screen, self.app.backend.new_episodes, self._loaded, self._failed
-            )
+        if self._job is None:
+            if self.app.backend.access is Access.ACCOUNT:
+                self._error = None
+                self._job = background.run(
+                    self.screen, self.app.backend.new_episodes, self._loaded, self._failed
+                )
+            elif self.rows():  # the login has expired since they were found
+                self.app.notify(_LOG_IN_AGAIN, severity="error")
         self.update()
 
     def titles_changed(self) -> None:
         backend = self.app.backend
-        if backend.access is not Access.ACCOUNT:
-            self._forget()
-        elif self._found is not None and backend.user_name != self._user:
-            self._forget()  # it was about somebody else
-        elif isinstance(self._error, _ACCESS_ERRORS):
+        if self._found is not None and backend.user_name != self._user:
+            self._forget()  # logged out, or in to another account
+        elif isinstance(self._error, _ACCESS_ERRORS) and backend.access is Access.ACCOUNT:
             self._error = None  # there is another login now
         self.update()
 
@@ -193,9 +193,12 @@ class NewPane(Pane):
 
     def _loaded(self, found: NewEpisodes) -> None:
         self._job = None
-        # A reload that could check nothing must not empty the list.
-        if found.found or not found.unchecked or not self.rows():
-            self._found = found
+        if found.unchecked and self._found:
+            # What could not be checked this time stays as it was found before.
+            checked = {title.mal.anime.mal_id for title, _ in found.found}
+            kept = [pair for pair in self._found.found if pair[0].mal.anime.mal_id not in checked]
+            found = NewEpisodes(found.found + kept, found.unchecked)
+        self._found = found
         self._user = self.app.backend.user_name
         if found.unchecked:
             self.app.notify(
@@ -424,7 +427,7 @@ class SearchPane(Pane):
 def _why(error: Exception) -> str:
     """Say what went wrong and which key helps."""
     if isinstance(error, LoginRequired):
-        return "MyAnimeList wants you to log in. Press a to do that."
+        return _LOG_IN_AGAIN
     if isinstance(error, InvalidClientId):
         return f"{error} Press a to enter another one."
     return f"{_ended(error)} r tries again."

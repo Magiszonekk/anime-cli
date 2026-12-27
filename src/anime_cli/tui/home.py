@@ -141,7 +141,7 @@ class HomeScreen(Screen[None]):
         self._access = self.app.backend.access
         self._show_account()
         if self._list_missing():
-            self.load_list()  # the app is fetching it already, this is to show that it does
+            self.load_list()  # the app asks for it at its start too, one request serves both
         for pane in self._panes:
             pane.update()
         self._show_tab(self._unfinished)

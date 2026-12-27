@@ -485,6 +485,19 @@ async def test_shows_that_cannot_be_checked_are_reported_and_the_rest_is_shown(w
         assert titles(app) == ["Frieren"]
 
 
+async def test_a_show_that_cannot_be_checked_again_keeps_its_row(world):
+    airing(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        world.site.titles.remove(APOTHECARY)
+        world.site.numbers.append(4)
+        await pilot.press("r")
+        await until(pilot, lambda: ["Frieren", "episodes 2.5 to 4"] in rows(app))
+
+        assert ["The Apothecary Diaries", "episodes 2 to 3"] in rows(app)
+
+
 async def test_a_season_is_asked_for_only_where_the_user_stops(world, monkeypatch):
     monkeypatch.setattr(home_panes, "SEASON_DELAY", 1.0)  # no machine presses keys that slowly
     seasons(world)
@@ -838,10 +851,12 @@ async def test_an_expired_login_keeps_the_lists_and_r_says_what_to_do(world):
         await pilot.press("2")
         await shows(pilot, "episodes")
         world.mal.error = LoginRequired()
-        await pilot.press("r")
         hint = "MyAnimeList wants you to log in. Press a to do that."
-        await until(pilot, lambda: hint in toasts(app))
-        assert titles(app) == ["Frieren", "The Apothecary Diaries"]
+        for _ in range(2):  # the first finds out, the second knows
+            app.clear_notifications()
+            await pilot.press("r")
+            await until(pilot, lambda: hint in toasts(app))
+            assert titles(app) == ["Frieren", "The Apothecary Diaries"]
 
         await pilot.press("1")
         app.clear_notifications()
@@ -849,6 +864,8 @@ async def test_an_expired_login_keeps_the_lists_and_r_says_what_to_do(world):
         said = "Your list cannot be updated. Press a to check your MyAnimeList login."
         await until(pilot, lambda: said in toasts(app))
         assert "Frieren" in titles(app)
+        await pilot.press("2")
+        assert titles(app) == ["Frieren", "The Apothecary Diaries"]
 
 
 # The description and the footer
