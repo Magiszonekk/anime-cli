@@ -14,7 +14,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Mapping
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, wait
 from dataclasses import dataclass, replace
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, urljoin, urlsplit
@@ -23,6 +23,7 @@ import httpx
 
 from anime_cli.models import Anime, Audio, Episode, Stream, Subtitle
 from anime_cli.providers.base import NotFound, Provider, ProviderChanged, ProviderUnavailable
+from anime_cli.threads import DaemonPool
 
 log = logging.getLogger(__name__)
 
@@ -750,8 +751,7 @@ class Miruro(Provider):
         def host_key(url: str, source: _Source) -> tuple[str, str | None]:
             return urlsplit(url).netloc, source.headers.get("Referer")
 
-        pool = ThreadPoolExecutor(max_workers=24)
-        try:
+        with DaemonPool(24) as pool:  # quitting must not wait for a video host
             playlists = [
                 pool.submit(self._playlist, source) if source.format == "hls" else None
                 for source in sources
@@ -765,8 +765,6 @@ class Miruro(Provider):
                     if key not in checks:
                         checks[key] = pool.submit(self._refused, subtitle.url, source.headers)
             wait([*filter(None, playlists), *checks.values()], timeout=_HOST_DEADLINE)
-        finally:
-            pool.shutdown(wait=False, cancel_futures=True)
 
         ranked: list[tuple[tuple[int, bool, int, bool, int], Stream]] = []
         failed = wrong_audio = False

@@ -4,14 +4,17 @@ The fixtures are real answers of the site, cut down, with made-up addresses.
 """
 
 import json
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
 
 from anime_cli.models import Anime, Audio, Episode
-from anime_cli.providers import NotFound, ProviderChanged, ProviderUnavailable
+from anime_cli.providers import NotFound, ProviderChanged, ProviderUnavailable, miruro
 from anime_cli.providers.miruro import Miruro
 
 FIXTURES = Path(__file__).parent / "fixtures" / "miruro"
@@ -583,6 +586,59 @@ def test_one_broken_server_does_not_spoil_the_others(site, failure):
     servers = {s.server for s in site.client().streams(ANIME, FIRST)}
 
     assert {"hop Vid", "sun vault-7-direct-2"} <= servers
+
+
+def silent(site, part, wait):
+    """A client whose requests for addresses with ``part`` hang in ``wait``, then time out."""
+
+    def answer(request):
+        if part in str(request.url):
+            wait()
+            raise httpx.ReadTimeout("timed out")
+        return site(request)
+
+    return Miruro(transport=httpx.MockTransport(answer))
+
+
+def test_a_silent_server_is_only_waited_for_until_the_deadline(site, monkeypatch):
+    monkeypatch.setattr(miruro, "_HOST_DEADLINE", 0.5)
+    release, gave_up = Event(), Event()
+
+    def wait():
+        release.wait(10)
+        gave_up.set()
+
+    try:
+        streams = silent(site, "bee.video.example.com", wait).streams(ANIME, FIRST)
+        assert not gave_up.is_set()  # returned while the server was still silent
+    finally:
+        release.set()
+
+    assert {s.server for s in streams} == {"hop Vid", "sun vault-7-direct-2"}
+
+
+def test_quitting_does_not_wait_for_a_video_host():
+    program = """
+import sys, threading
+
+sys.path.insert(0, sys.argv[1])
+from test_miruro import ANIME, FIRST, Site, silent
+
+asked = threading.Event()
+
+
+def wait():
+    asked.set()
+    threading.Event().wait()
+
+
+client = silent(Site(), "video.example.com", wait)
+threading.Thread(target=client.streams, args=(ANIME, FIRST), daemon=True).start()
+assert asked.wait(5)
+"""
+    tests = str(Path(__file__).parent)
+
+    subprocess.run([sys.executable, "-c", program, tests], check=True, timeout=30)
 
 
 def test_all_servers_broken_is_an_error_not_a_missing_episode(site):
