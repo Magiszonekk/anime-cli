@@ -20,7 +20,7 @@ from anime_cli.describe import (
     season_name,
 )
 from anime_cli.history import History, HistoryError
-from anime_cli.library import combine, find_new_episodes
+from anime_cli.library import Title, combine, find_new_episodes
 from anime_cli.login import is_logged_in, log_in, log_out, open_account
 from anime_cli.mal import Airing, InvalidClientId, ListState, LoginRequired, MalError, season_at
 from anime_cli.menu import MenuError, choose
@@ -186,20 +186,25 @@ def _search(args: argparse.Namespace, history: History) -> int:
 
 
 def _continue(args: argparse.Namespace, history: History) -> int:
-    entries = [entry for entry in history.entries() if not entry.completed]
-    if not entries:
-        print("Nothing to continue. Start with: anime search <title>")
-        return 0
-    choice = choose("Continue", [describe_entry(entry) for entry in entries])
-    if choice is None:
-        return 0
-    entry = entries[choice]
-    with default_provider() as provider, _tracking(history) as tracker:
-        session = Session(provider, history, tracker, entry.anime, entry.audio, args.quality)
-        episode = session.up_next()
-        if episode is None:
-            print(f"{printable(entry.anime.title)}: nothing left to watch for now.")
-        _watch(session, episode)
+    with _tracking(history) as tracker:
+        titles = _unfinished(history, tracker)
+        if not titles:
+            print("Nothing to continue. Start with: anime search <title>")
+            return 0
+        choice = choose("Continue", [describe_unfinished(title) for title in titles])
+        if choice is None:
+            return 0
+        title = titles[choice]
+        # What was watched here can be played, whatever MyAnimeList says about its airing.
+        if title.here is None and title.mal and title.mal.airing is Airing.UPCOMING:
+            print(describe_upcoming(title.mal))
+            return 0
+        with default_provider() as provider:
+            session = Session(provider, history, tracker, title.anime, title.audio, args.quality)
+            episode = session.up_next()
+            if episode is None:
+                print(f"{printable(title.anime.title)}: nothing left to watch for now.")
+            _watch(session, episode)
     return 0
 
 
@@ -254,18 +259,11 @@ def _season(args: argparse.Namespace, history: History) -> int:
 def _list(args: argparse.Namespace, history: History) -> int:
     state = LISTS[args.which]
     with _tracking(history, required=state is not None) as tracker:
-        try:
-            listed = tracker.titles()
-        except MalError as error:
-            if state is not None:
-                raise
-            print(f"Only showing what was watched here. {_explain(error)}", file=sys.stderr)
-            listed = []
-        titles = combine(history.entries(), listed)
         if state is None:
-            titles = [title for title in titles if title.is_unfinished]
+            titles = _unfinished(history, tracker)
             labels = [describe_unfinished(title) for title in titles]
         else:
+            titles = combine(history.entries(), tracker.titles())
             titles = [title for title in titles if title.status and title.status.state is state]
             labels = [describe_title(title.mal) for title in titles]
         if not titles:
@@ -283,6 +281,19 @@ def _list(args: argparse.Namespace, history: History) -> int:
             session = Session(provider, history, tracker, title.anime, audio, args.quality)
             _watch(session, _pick_episode(session))
     return 0
+
+
+def _unfinished(history: History, tracker: Tracker) -> list[Title]:
+    """Return what `continue` and `list` offer, from the history and the list together.
+
+    When the list cannot be fetched, the history has to do.
+    """
+    try:
+        listed = tracker.titles()
+    except MalError as error:
+        print(f"Only showing what was watched here. {_explain(error)}", file=sys.stderr)
+        listed = []
+    return [title for title in combine(history.entries(), listed) if title.is_unfinished]
 
 
 def _history(args: argparse.Namespace, history: History) -> int:

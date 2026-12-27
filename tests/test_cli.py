@@ -466,6 +466,64 @@ def test_continue_knows_what_was_watched_elsewhere(viewer, menu, mal):
     assert viewer.titles[-1] == "Frieren, episode 2.5"
 
 
+def test_continue_offers_what_anime_list_does_and_plays_what_it_names(site, viewer, menu, mal):
+    viewer.stops = [600, 700]
+    main(["search", "frieren", "-e", "1"])
+    site.titles = [FRIEREN, FRIEREN_2]
+    mal.logged_in = True
+    mal.listed = {
+        52991: on_mal(FRIEREN, listed=watched("watching", 2, time.time() + 60)),
+        59978: on_mal(FRIEREN_2, listed=watched("watching", 1)),
+    }
+    menu.answers = [None, "Frieren,"]
+    main(["list"])
+
+    assert main(["continue"]) == 0
+    assert menu.shown[-1][:2] == ("Continue", menu.shown[-2][1])
+    assert menu.shown[-1][1] == [
+        "Frieren, episode 2 of 4, watched",
+        "Frieren Season 2, episode 1 of 4, watched",
+    ]
+    assert viewer.titles[-1] == "Frieren, episode 2.5"
+
+
+def test_continue_goes_on_with_a_title_that_was_only_watched_elsewhere(viewer, menu, mal):
+    mal.logged_in = True
+    mal.listed = {52991: on_mal(FRIEREN, listed=watched("watching", 2))}
+    viewer.stops = [600]
+
+    assert main(["continue"]) == 0
+    assert viewer.titles == ["Frieren, episode 2.5"]
+    assert menu.shown == []  # there is nothing to choose between
+
+
+def test_continue_says_that_a_title_from_the_list_is_not_out(site, mal, capsys):
+    mal.logged_in = True
+    upcoming = on_mal(
+        FRIEREN, Airing.UPCOMING, start_date="2027-01-10", listed=watched("watching", 0)
+    )
+    mal.listed = {52991: upcoming}
+
+    assert main(["continue"]) == 0
+    assert capsys.readouterr().out == "Frieren is not out yet (starts 2027-01-10).\n"
+    assert site.searches == []
+
+
+def test_continue_goes_on_without_a_list_that_cannot_be_fetched(viewer, mal, capsys):
+    viewer.stops = [600, 700]
+    main(["search", "frieren", "-e", "2"])
+    mal.logged_in = True
+    mal.error = MalError("Could not reach MyAnimeList.")
+    capsys.readouterr()
+
+    assert main(["continue"]) == 0
+    assert capsys.readouterr().err == (
+        "Only showing what was watched here. Could not reach MyAnimeList.\n"
+    )
+    assert viewer.titles[-1] == "Frieren, episode 2"
+    assert viewer.starts[-1] == 600
+
+
 def test_episode_menu_shows_what_was_watched_elsewhere(menu, mal):
     mal.logged_in = True
     mal.listed[52991] = on_mal(FRIEREN, listed=watched("watching", 2))
