@@ -12,6 +12,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
@@ -48,15 +49,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.answer(200, {"data": [], "paging": {}})
             else:
                 self.answer(400, {"message": "Invalid client id", "error": "bad_request"})
-        elif self.headers["Authorization"] == f"Bearer access-{site.issued}" and not site.hates_all:
+        elif self.allowed():
             self.answer(200, {"id": 1, "name": "tester"})
         else:
             self.answer(401, {"error": "invalid_token"})
 
+    def allowed(self):
+        """Whether the list may be read and changed with what the request is signed with."""
+        site, signature = self.server, self.headers["Authorization"]
+        site.asked.append(signature)
+        current = signature == f"Bearer access-{site.issued}" or signature in site.others
+        return current and not site.hates_all
+
     def do_PATCH(self):
         site = self.server
         self.rfile.read(int(self.headers["Content-Length"]))
-        if self.headers["Authorization"] != f"Bearer access-{site.issued}":
+        if not self.allowed():
             self.answer(401, {"error": "invalid_token"})
             return
         site.changes.append(self.headers["Authorization"])
@@ -124,6 +132,8 @@ class Site(ThreadingHTTPServer):
         self.renews.set()
         self.hates_all = False  # no access token is good enough
         self.changes = []  # who has changed the list
+        self.asked = []  # how the requests for the list were signed
+        self.others = set()  # other signatures that are good, of other accounts
 
 
 @pytest.fixture(autouse=True)
@@ -895,10 +905,12 @@ def test_login_saved_during_a_renewal_is_kept(site, pool, attempt):
         attempt.paste(redirect(site, attempt))
         assert pool.submit(attempt.wait).result(2)  # saving it does not wait for the renewal
         new = saved_token()
+        site.others = {f"Bearer {new['access']}"}  # the stand-in forgets it with the renewal
         site.renews.set()
 
         assert request.result(2) == "tester"
     assert saved_token() == new
+    assert site.asked[-1] == f"Bearer {new['access']}"  # it went on with the new login
 
 
 def test_login_saved_while_a_renewal_is_refused_is_used(site, pool):
@@ -947,17 +959,17 @@ def test_token_replaced_while_the_refused_request_was_under_way_is_used(site):
 def test_nothing_is_renewed_for_a_request_that_is_not_sent_again(site):
     site.issued = 1
     save_token(access="revoked")
+    replacements = iter(["also-revoked", "revoked-too", "revoked-as-well"])
     with open_account() as account:
-        save_token(access="also-revoked")
 
-        def and_replaced_again(response):
-            if response.request.headers["Authorization"] == "Bearer also-revoked":
-                save_token(access="revoked-too")
+        def somebody_else_replaces_it(response):
+            save_token(access=next(replacements))
 
-        account._client.event_hooks = {"response": [and_replaced_again]}
+        account._client.event_hooks = {"response": [somebody_else_replaces_it]}
 
         with pytest.raises(LoginRequired):
             account.user_name()
+    assert len(site.asked) == 3
     assert site.renewals == []
 
 
@@ -1080,3 +1092,68 @@ def test_renewed_token_that_cannot_be_saved_is_not_lost(site, monkeypatch):
         assert account.user_name() == "tester"
     assert site.renewals == ["refresh-1", "refresh-2"]
     assert saved_token()["access"] == "access-3"
+
+
+def test_after_a_logout_elsewhere_nothing_is_sent(site):
+    site.issued = 1
+    save_token()
+    with open_account() as account:
+        account.user_name()
+        log_out()  # in another terminal
+        site.asked.clear()
+
+        with pytest.raises(LoginRequired, match=r"needs your MyAnimeList account\.$") as caught:
+            account.update(1, {"num_watched_episodes": 1})
+        with pytest.raises(LoginRequired):
+            account.user_name()
+    assert site.asked == []
+    assert not caught.value.expired  # "log in", not "log in again"
+
+
+def test_after_another_login_elsewhere_requests_go_to_that_account(site):
+    site.issued = 1
+    site.others = {"Bearer somebody-else"}  # logging in as them leaves our tokens valid
+    save_token()
+    with open_account() as account:
+        account.user_name()
+        save_token(access="somebody-else", refresh="theirs")
+        site.asked.clear()
+
+        account.user_name()
+    assert site.asked == ["Bearer somebody-else"]
+    assert site.renewals == []
+
+
+def test_own_renewal_is_not_taken_for_a_new_login(site, pool, monkeypatch):
+    """The renewed token is in the file a moment before the program notes that it is its own."""
+    later = [0]
+    now = time.time
+    clock = SimpleNamespace(time=lambda: now() + later[0], monotonic=time.monotonic)
+    monkeypatch.setattr(login, "time", clock)
+    write = login.write_private
+    written, go_on = threading.Event(), threading.Event()
+
+    def write_and_wait(path, text):
+        write(path, text)
+        if "access-2" in text:
+            written.set()
+            assert go_on.wait(5)
+
+    monkeypatch.setattr(login, "write_private", write_and_wait)
+    site.issued = 1
+    save_token()
+    with open_account() as account, ThreadPoolExecutor(1) as reader:
+        account._client.auth._lock = noted = WatchedLock()
+        reader.submit(account.user_name).result(2)  # reads with access-1
+        later[0] = 10**5  # the token is due now
+        renewing = pool.submit(account.user_name)
+        assert written.wait(2)
+        noted.waited_for.clear()
+        changing = reader.submit(account.update, 1, {"num_watched_episodes": 1})
+        changing.add_done_callback(lambda _: noted.waited_for.set())  # it did not wait at all
+        assert noted.waited_for.wait(2)
+        go_on.set()
+
+        renewing.result(2)
+        changing.result(2)
+    assert site.changes == ["Bearer access-2"]
