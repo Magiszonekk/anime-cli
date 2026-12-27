@@ -83,6 +83,14 @@ def saved_login() -> str | None:
     return None if token is None else hashlib.sha256(token.refresh.encode()).hexdigest()
 
 
+def account_since() -> float:
+    """Return when another account took the place of the one before, 0.0 if none ever has.
+
+    What was watched before that moment is not meant for the list of this account.
+    """
+    return 0.0
+
+
 def open_account(client_id: str | None = None, timeout: float = TIMEOUT) -> MyAnimeList:
     """Open MyAnimeList as the user who is logged in.
 

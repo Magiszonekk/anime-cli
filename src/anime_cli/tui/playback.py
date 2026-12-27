@@ -128,6 +128,14 @@ class Playback:
         """Close the player, or give up looking for something to play."""
         self._switch_to(None)
 
+    def let_go(self) -> None:
+        """Have the player closed and its position saved, without waiting and without telling.
+
+        For signal handlers, which can interrupt the interface at any moment.
+        """
+        if (request := self._request) is not None:
+            request.stop.set()
+
     def close(self) -> None:
         """Close the player and wait until its position is saved, but never for the network.
 
