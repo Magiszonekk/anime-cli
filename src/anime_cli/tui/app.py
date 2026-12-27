@@ -87,6 +87,7 @@ class AnimeApp(App[None]):
         .footer-key--description { padding: 0 1; }
         &.-command-palette { display: none; }
     }
+    .-covered Toast { visibility: hidden; }  /* see _screen_changed() */
     CommandPalette:ansi > .command-palette--help-text {
         text-style: not dim not bold;
     }
@@ -116,6 +117,7 @@ class AnimeApp(App[None]):
         self.playback.changed.subscribe(self, self._playback_changed)
         self.playback.ended.subscribe(self, self._episode_ended)
         self.watch(self, "theme", self._theme_chosen, init=False)
+        self.screen_change_signal.subscribe(self, self._screen_changed)
         self.load_list()
 
     def load_list(self) -> None:
@@ -279,6 +281,12 @@ class AnimeApp(App[None]):
     def _list_failed(self, error: Exception) -> None:
         self.notify(explain(error), severity="error")
         self._list_loaded(None)
+
+    def _screen_changed(self, _: Screen) -> None:
+        # Every screen shows the notifications itself. Under a window, those of the screen below
+        # would be seen in the gaps between the ones on top.
+        for screen in self.screen_stack:
+            screen.set_class(screen is not self.screen, "-covered")
 
     def _playback_changed(self, playing: Playing | None) -> None:
         # Published a few times a second, only the start and the end matter here.

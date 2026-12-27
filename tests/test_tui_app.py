@@ -804,6 +804,27 @@ async def test_a_message_that_another_one_already_contains_is_not_shown():
 
 
 @pytest.mark.anyio
+async def test_a_window_hides_the_notifications_of_the_screen_below():
+    """Every screen shows them itself, and the lower ones would be seen between the upper ones."""
+    app = make_app()
+    async with app.run_test(notifications=True) as pilot:
+        below = app.screen
+
+        def seen(screen):
+            return [toast.visible for toast in screen.query(Toast)]
+
+        app.notify("A message\nof several\nlines")
+        await until(pilot, lambda: seen(below) == [True])
+
+        await pilot.press("a")
+        await until(pilot, lambda: app.screen is not below and seen(app.screen) == [True])
+        await until(pilot, lambda: seen(below) == [False])
+
+        await pilot.press("escape")
+        await until(pilot, lambda: app.screen is below and seen(below) == [True])
+
+
+@pytest.mark.anyio
 async def test_notifications_leave_the_line_of_the_playback_bar_free():
     app = make_app()
     async with app.run_test(notifications=True) as pilot:
