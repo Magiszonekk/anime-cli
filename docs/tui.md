@@ -36,6 +36,8 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 - „Season” i „Lists” mają pod zakładkami drugi wiersz: sąsiednie sezony albo trzy listy. Zmienia
   się je strzałkami `←` i `→`.
 - „New” ładuje się przy pierwszym otwarciu. Obejrzany odcinek znika z niej sam.
+- „Season” ma jedną krótką kolumnę o czasie: „airing”, dzień premiery („Jan 10”) albo rok serii,
+  która trwa od wcześniejszego sezonu. Inaczej w 80 kolumnach zostawałaby połowa tytułu.
 - „Search” ma nad wynikami pole. `enter` szuka i przechodzi do wyników, `esc` wraca do pola.
 - Tytuł, który właśnie gra, ma na liście słowo „playing”.
 

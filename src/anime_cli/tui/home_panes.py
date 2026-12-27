@@ -4,6 +4,7 @@ A pane owns the list of its tab and keeps what it has loaded. update() shows all
 now, so it can be called after any change, and the cursor stays on its title.
 """
 
+from calendar import month_abbr
 from collections.abc import Hashable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -465,17 +466,10 @@ def _count(anime: Anime) -> str:
     return f"{anime.episode_count} ep." if anime.episode_count else ""
 
 
-def _mal_cells(
-    title: MalTitle, season: tuple[int, str] | None = None
-) -> tuple[str, str, str, str, str]:
-    """Kind, year, episodes, when it airs and score. The year is for ``season`` lists only."""
-    anime = title.anime
-    year = ""
-    if season and anime.year and title.start_season != season:
-        year = str(anime.year)
-    when = {Airing.NOW: "airing", Airing.UPCOMING: title.start_date or "no date yet"}
+def _mal_cells(title: MalTitle, when: str) -> tuple[str, str, str, str]:
+    """Kind, episodes, ``when`` it airs and score."""
     score = f"{title.score:.2f}" if title.score else ""
-    return anime.kind or "", year, _count(anime), when.get(title.airing, ""), score
+    return title.anime.kind or "", _count(title.anime), when, score
 
 
 def _unfinished_row(title: Title) -> Row:
@@ -494,11 +488,28 @@ def _new_row(title: Title, episodes: Sequence[Episode]) -> Row:
 
 
 def _season_row(title: MalTitle, season: tuple[int, str]) -> Row:
-    return _row(Item(title.anime, title), *_mal_cells(title, season))
+    # All that is said about time is in one short column, 80 of them have to do for the titles too.
+    if title.airing is Airing.UPCOMING:
+        when = _day(title.start_date)
+    elif title.anime.year and title.start_season != season:
+        when = str(title.anime.year)  # it goes on from an earlier season
+    else:
+        when = "airing" if title.airing is Airing.NOW else ""
+    return _row(Item(title.anime, title), *_mal_cells(title, when))
 
 
 def _list_row(title: Title) -> Row:
-    return _row(_item(title), *_mal_cells(title.mal))
+    when = {Airing.NOW: "airing", Airing.UPCOMING: title.mal.start_date or "no date yet"}
+    return _row(_item(title), *_mal_cells(title.mal, when.get(title.mal.airing, "")))
+
+
+def _day(start: str | None) -> str:
+    """Return "Jan 10" for 2027-01-10 and "Jan" for 2027-01. The season already says the year."""
+    _, *known = (start or "").split("-")
+    if not known:
+        return "no date"
+    month, *day = map(int, known)
+    return " ".join([month_abbr[month], *map(str, day)])
 
 
 def _search_row(anime: Anime) -> Row:

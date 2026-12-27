@@ -331,9 +331,37 @@ async def test_a_season_says_what_each_show_is_and_the_year_of_older_ones(world)
         assert "Summer 2026   [ Fall 2026 ]   Winter 2027" in screen_text(app)
         assert rows(app) == [
             ["The Apothecary Diaries", "TV", "12 ep.", "airing", "8.91"],
-            ["One Piece", "TV", "1999", "airing", "8.72"],
-            ["[Oshi no Ko]", "TV", "11 ep.", "2027-01-10"],
+            ["One Piece", "TV", "1999", "8.72"],
+            ["[Oshi no Ko]", "TV", "11 ep.", "Jan 10"],
         ]
+
+
+@pytest.mark.parametrize(
+    ("start", "shown"),
+    [("2027-01-05", "Jan 5"), ("2027-07", "Jul"), ("2027", "no date"), (None, "no date")],
+)
+async def test_a_season_shows_as_much_of_a_premiere_as_is_known(world, start, shown):
+    world.mal.titles = [on_mal(MUSHOKU, Airing.UPCOMING, start_date=start, score=None)]
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "Mushoku Tensei")
+        assert rows(app) == [["Mushoku Tensei", "TV", shown]]
+
+
+async def test_a_season_in_80_columns_leaves_the_titles_half_of_the_line(world):
+    long = "The Exiled Heavy Knight Knows How to Game the System"
+    world.mal.titles = [
+        on_mal(replace(APOTHECARY, title=long, kind="TV SPECIAL")),
+        on_mal(ONE_PIECE, Airing.FINISHED, start_season=(1999, "fall")),
+        on_mal(OSHI, Airing.UPCOMING, start_date="2027-01-10", score=None),
+    ]
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "8.40")
+
+        title, *cells = rows(app)[0]
+        assert cells == ["TV SPECIAL", "12 ep.", "airing", "8.40"]
+        assert len(title) >= 36
 
 
 async def test_left_and_right_go_through_planned_completed_and_dropped(world):
