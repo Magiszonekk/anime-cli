@@ -230,6 +230,20 @@ async def test_it_asks_nothing_until_a_wider_window_has_room_for_it(world):
         assert world.mal.described == [WITNESS.mal_id, FRIEREN_2.mal_id]
 
 
+async def test_it_loads_the_current_title_when_the_screen_switches_to_it(world):
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.display = False
+        about.show(FRIEREN)
+        await after_a_moment(pilot, world)
+        assert world.mal.described == [WITNESS.mal_id]
+
+        about.display = True
+        await wait_for(pilot, SYNOPSIS)
+        assert world.mal.described == [WITNESS.mal_id, FRIEREN.mal_id]
+
+
 async def test_it_asks_nothing_while_another_screen_covers_it(world):
     app = world.start()
     async with app.run_test(size=(80, 24)) as pilot:
