@@ -164,8 +164,8 @@ class TitleScreen(Screen[None]):
             case "scroll_about":
                 return wide or info or empty
             case "audio":
-                if parameters[0] == self.audio:
-                    return False
+                if parameters[0] == self.audio or (empty and self._upcoming()):
+                    return False  # before the premiere neither audio has anything
                 # Grey while a switch is under way, and until the first load has ended.
                 ready = self._wanted is None and (self._sessions or self._error)
                 return True if ready else None
@@ -281,10 +281,13 @@ class TitleScreen(Screen[None]):
             for episode in session.episodes
         ]
 
+    def _upcoming(self) -> bool:
+        return self._details is not None and self._details.title.airing is Airing.UPCOMING
+
     def _why_empty(self) -> str:
         if self._loading():
             return "Loading…"
-        if self._details and self._details.title.airing is Airing.UPCOMING:
+        if self._upcoming():
             return describe_upcoming(self._details.title)
         return printable(str(self._error))
 

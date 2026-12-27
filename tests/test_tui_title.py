@@ -633,7 +633,7 @@ async def test_a_title_that_is_not_out_yet_says_when_it_starts(world):
         assert about.display and about.region.width == 80
         assert not browser(pilot.app).display
         assert header(pilot.app)[1] == "TV, 2023, 4 ep., starts 2027-01-10"
-        await keys_are(pilot, ["esc Back"], absent=["i Info", "enter Play"])
+        await keys_are(pilot, ["esc Back"], absent=["i Info", "enter Play", "d Dub"])
         await pilot.press("escape")
         await until(pilot, lambda: isinstance(pilot.app.screen, HomeScreen))
 
