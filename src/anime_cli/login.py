@@ -453,8 +453,11 @@ class Login(httpx.Auth):
 
     def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
         self._follow()
-        # A renewal may take longer than this request may, somebody can be waiting to watch.
-        patience = request.extensions.get("timeout", {}).get("read")
+        # With a shorter timeout than usual somebody is waiting, and then a renewal is not
+        # waited for longer than that. Otherwise it ends by itself in about the same time, and
+        # the old token can still be used.
+        limit = request.extensions.get("timeout", {}).get("read")
+        patience = limit if limit is not None and limit < TIMEOUT else None
         issued_before = self._issued
         unrenewed, failure = None, None  # the token that a renewal was tried for, and why not
         if time.time() >= self._token.renew_at:
@@ -542,7 +545,7 @@ class Login(httpx.Auth):
                     "grant_type": "refresh_token",
                     "refresh_token": old.refresh,
                 },
-                timeout=httpx.Timeout(15, connect=5),
+                timeout=httpx.Timeout(TIMEOUT, connect=5),
             )
         except httpx.HTTPError as error:
             reason = str(error) or type(error).__name__

@@ -1497,3 +1497,15 @@ def test_renewal_saves_nothing_over_a_login_that_it_cannot_read(site, pool, unre
         assert saved_token()["refresh"] == "refresh-1"
         assert account.user_name() == "tester"  # what was not saved is not lost either
     assert site.renewals == ["refresh-1"]
+
+
+def test_usual_request_outlasts_the_renewal_and_uses_the_old_token(site, monkeypatch):
+    """The website, which renews, can hang while the API answers."""
+    monkeypatch.setattr(login, "TIMEOUT", 0.5)  # what a renewal gets, and a usual request
+    site.issued = 1
+    save_token(renew_in=-1)
+    site.renews.clear()
+    with open_account(timeout=0.5) as account:
+        assert account.user_name() == "tester"
+    site.renews.set()
+    assert site.renewals == ["refresh-1"]
