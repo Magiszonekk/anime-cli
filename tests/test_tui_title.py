@@ -512,6 +512,121 @@ async def test_the_cursor_stays_on_its_episode_in_the_other_audio(world, start, 
         assert on(pilot.app) == expected
 
 
+def dub_without(world, *missing, count=12):
+    """The dub of a show lacks some of its episodes."""
+    world.site.numbers = list(range(1, count + 1))
+    world.site.names = {number: f"Part {number}" for number in world.site.numbers}
+    episodes = world.site.episodes
+
+    def fewer_in_the_dub(anime, audio=Audio.SUB):
+        found = episodes(anime, audio)
+        if audio is Audio.DUB:
+            return [episode for episode in found if episode.number not in missing]
+        return found
+
+    world.site.episodes = fewer_in_the_dub
+
+
+async def turn(pilot, audio):
+    await pilot.press("d")
+    dubbed = audio is Audio.DUB
+    await until(pilot, lambda: ("English dub" in screen_text(pilot.app)) is dubbed, str(audio))
+
+
+async def test_coming_back_from_a_dub_that_is_behind_finds_the_cursor_where_it_was(world):
+    dub_without(world, 9, 10, 11, 12)
+    async with world.start().run_test(size=NARROW) as pilot:
+        await opened(pilot)
+        browser(pilot.app).move_to(11)
+
+        for _ in range(2):  # the first time the dub is loaded, then it is kept
+            await turn(pilot, Audio.DUB)
+            assert on(pilot.app) == 8
+            await turn(pilot, Audio.SUB)
+            assert on(pilot.app) == 11
+
+
+@pytest.mark.parametrize(("keys", "expected"), [(["up"], 7), (["up", "down"], 8)])
+async def test_a_cursor_that_was_moved_in_the_dub_stays_on_its_episode(world, keys, expected):
+    dub_without(world, 9, 10, 11, 12)
+    async with world.start().run_test(size=NARROW) as pilot:
+        await opened(pilot)
+        browser(pilot.app).move_to(11)
+        await turn(pilot, Audio.DUB)
+
+        await pilot.press(*keys)
+        await turn(pilot, Audio.SUB)
+
+        assert on(pilot.app) == expected
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (["slash", "1", "1", "enter"], ["escape"]),  # to see whether the dub has it
+        ([], ["slash", "x", "enter", "escape"]),  # a typo in the filter
+    ],
+)
+async def test_a_filter_that_hides_every_episode_does_not_move_the_cursor(world, before, after):
+    dub_without(world, 9, 10, 11, 12)
+    async with world.start().run_test(size=NARROW) as pilot:
+        await opened(pilot)
+        browser(pilot.app).move_to(11)
+        await pilot.press(*before)
+
+        await turn(pilot, Audio.DUB)
+        await pilot.press(*after)
+        await turn(pilot, Audio.SUB)
+
+        assert on(pilot.app) == 11
+
+
+async def test_an_episode_finished_in_the_dub_moves_the_cursor_on(world):
+    dub_without(world, 5)
+    async with world.start().run_test(size=NARROW) as pilot:
+        await opened(pilot)
+        browser(pilot.app).move_to(5)
+        await turn(pilot, Audio.DUB)
+        video = await playing(pilot, world)  # episode 6, in the place of the missing one
+
+        video.finish()
+        await until(pilot, lambda: on(pilot.app) == 7)
+        await turn(pilot, Audio.SUB)
+
+        assert on(pilot.app) == 7
+
+
+async def test_an_episode_to_come_back_to_that_ends_meanwhile_moves_the_cursor_on(world):
+    dub_without(world, 9, 10, 11, 12)
+    async with world.start().run_test(size=NARROW) as pilot:
+        await opened(pilot)
+        browser(pilot.app).move_to(11)
+        video = await playing(pilot, world)
+        await turn(pilot, Audio.DUB)
+
+        video.finish()
+        await ended(pilot)
+        await turn(pilot, Audio.SUB)
+
+        assert on(pilot.app) == 12
+
+
+async def test_a_gap_in_the_dub_does_not_skip_an_episode(world):
+    dub_without(world, 11, 12, count=13)
+    async with world.start().run_test(size=NARROW) as pilot:
+        await opened(pilot, audio=Audio.DUB)  # the list with the gap is loaded first
+        await turn(pilot, Audio.SUB)
+        browser(pilot.app).move_to(11)
+        video = await playing(pilot, world)
+        await turn(pilot, Audio.DUB)
+
+        video.finish()
+        await ended(pilot)
+        await turn(pilot, Audio.SUB)
+
+        assert on(pilot.app) == 12
+
+
 async def test_a_missing_dub_is_said_and_changes_nothing(world):
     world.site.has_dub = False
     async with world.start().run_test(size=NARROW, notifications=True) as pilot:

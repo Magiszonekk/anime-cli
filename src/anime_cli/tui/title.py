@@ -103,6 +103,8 @@ class TitleScreen(Screen[None]):
         self._sessions: dict[Audio, Session] = {}
         self._jobs: dict[Audio, background.Job] = {}  # loading episodes
         self._wanted: Audio | None = None  # being loaded in order to switch to it
+        # The episode that the other list did not have, and where the cursor went instead.
+        self._left: tuple[float, float | None] | None = None
         self._error: Exception | None = None  # why there are no episodes
         self._details: Details | None = None
         self._describing: background.Job | None = None
@@ -152,6 +154,14 @@ class TitleScreen(Screen[None]):
     def on_browser_selected(self, event: Browser.Selected) -> None:
         self.app.playback.play(self._sessions[self.audio], event.row.value)
 
+    def on_browser_highlighted(self, event: Browser.Highlighted) -> None:
+        # A filter that hides every episode moves nothing. Where the cursor turns up after one
+        # is not the user's choice either, unless it had a place before.
+        if self._left and event.row:
+            wanted, instead = self._left
+            moved = instead not in (None, event.row.key)
+            self._left = None if moved else (wanted, event.row.key)
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         wide, info, empty = (self.has_class(name) for name in ("-wide", "-info", "-empty"))
         match action:
@@ -189,8 +199,7 @@ class TitleScreen(Screen[None]):
     def action_audio(self, audio: str) -> None:
         other = Audio(audio)
         if other in self._sessions:
-            self.audio = other
-            self._show()
+            self._turn_to(other)
             return
         self._wanted = other
         if other in self._jobs:  # still being reloaded since it was left
@@ -219,7 +228,11 @@ class TitleScreen(Screen[None]):
         first = self.audio not in self._sessions  # no rows yet, so the cursor has no place
         self._sessions[audio] = session
         if audio is self._wanted:
-            self.audio, self._wanted = audio, None
+            self._wanted = None
+            if not first:
+                self._turn_to(audio)
+                return
+            self.audio = audio
         if audio is not self.audio:
             self._show()
             return
@@ -228,6 +241,21 @@ class TitleScreen(Screen[None]):
         if first:
             key = (session.up_next() or session.episodes[-1]).number
         self._show(key)
+
+    def _turn_to(self, audio: Audio) -> None:
+        """Show the list of the other audio, with the cursor on the same episode.
+
+        If that list lacks it, the way back finds it again, unless the cursor has been moved.
+        """
+        wanted = self._left[0] if self._left else self._at()
+        self.audio = audio
+        self._show(wanted)
+        self._left = None if wanted is None or wanted == self._at() else (wanted, self._at())
+
+    def _at(self) -> float | None:
+        """The number of the episode under the cursor."""
+        row = self._browser.highlighted
+        return None if row is None else row.key
 
     def _load_failed(self, audio: Audio, error: Exception) -> None:
         del self._jobs[audio]
@@ -376,17 +404,21 @@ class TitleScreen(Screen[None]):
         if session is None or not same_title(ended.anime, session.anime):
             return
         number = ended.episode.number
-        row = self._browser.highlighted
-        on_it = row is not None and row.key == number
+        on_it = self._at() == number
         self._show()
         progress = ended.progress
         # The old one comes back when a second viewing was too short to be saved.
         if progress is None or not progress.finished or progress == self._before.get(number):
             return
-        following = session.after(number)
-        # Not when it has started anew meanwhile, for example with the other audio.
-        if on_it and following and self._marked != number:
+        if self._marked == number:
+            return  # it has started anew meanwhile, for example with the other audio
+        if on_it and (following := session.after(number)):
             self._browser.move_to(following.number)
+        elif self._left and self._left[0] == number:
+            # The episode to come back to is done, so the one after it is next.
+            later = [each.after(number) for each in self._sessions.values()]
+            if numbers := [episode.number for episode in later if episode]:
+                self._left = (min(numbers), self._left[1])
 
 
 def _row(episode: Episode, progress: Progress | None, *, listed: bool, playing: bool) -> Row:
