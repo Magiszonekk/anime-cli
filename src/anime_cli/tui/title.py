@@ -108,7 +108,8 @@ class TitleScreen(Screen[None]):
         self._error: Exception | None = None  # why there are no episodes
         self._details: Details | None = None
         self._describing: background.Job | None = None
-        self._marked: float | None = None  # the episode whose row says "playing"
+        # The episode of this title that plays and with which audio, as the rows were last drawn.
+        self._plays: tuple[float, Audio] | None = None
         self._before: dict[float, Progress | None] = {}  # what each had when it began to play
         self._covered = False  # whether something is shown instead of the list
         # Kept here, because news can still arrive while the screen is being closed.
@@ -293,16 +294,17 @@ class TitleScreen(Screen[None]):
     def _rows(self, session: Session, status: ListStatus | None) -> list[Row]:
         progress = session.progress()
         watched = status.watched if status else 0
-        marked = self._playing_episode()
-        if marked is not None and marked != self._marked:
-            self._before[marked] = progress.get(marked)
-        self._marked = marked
+        plays = self._what_plays()
+        # A change of the audio keeps it: the end of the later viewing stands for both.
+        if plays and (not self._plays or plays[0] != self._plays[0]):
+            self._before[plays[0]] = progress.get(plays[0])
+        self._plays = plays
         return [
             _row(
                 episode,
                 progress.get(episode.number),
                 listed=watched > 0 and episode.number <= watched,
-                playing=episode.number == self._marked,
+                playing=plays == (episode.number, self.audio),
             )
             for episode in session.episodes
         ]
@@ -387,16 +389,18 @@ class TitleScreen(Screen[None]):
             self._describe()  # there may be a Client ID or a connection by now
         self._show()
 
-    def _playing_episode(self) -> float | None:
+    def _what_plays(self) -> tuple[float, Audio] | None:
         playing = self.app.playback.playing
         session = self._sessions.get(self.audio)
         if session is None or playing is None or playing.episode is None:
             return None
-        return playing.episode.number if same_title(playing.anime, session.anime) else None
+        if not same_title(playing.anime, session.anime):
+            return None
+        return playing.episode.number, playing.audio
 
     def _playback_changed(self, _: Playing | None) -> None:
         # Published several times a second, the rows only care about which episode is playing.
-        if self._playing_episode() != self._marked:
+        if self._what_plays() != self._plays:
             self._show()
 
     def _episode_ended(self, ended: Ended) -> None:
@@ -410,7 +414,7 @@ class TitleScreen(Screen[None]):
         # The old one comes back when a second viewing was too short to be saved.
         if progress is None or not progress.finished or progress == self._before.get(number):
             return
-        if self._marked == number:
+        if self._plays and self._plays[0] == number:
             return  # it has started anew meanwhile, for example with the other audio
         if on_it and (following := session.after(number)):
             self._browser.move_to(following.number)

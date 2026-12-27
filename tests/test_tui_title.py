@@ -109,6 +109,12 @@ async def playing(pilot, world, *keys):
     return video
 
 
+async def turn(pilot, audio):
+    await pilot.press("d")
+    dubbed = audio is Audio.DUB
+    await until(pilot, lambda: ("English dub" in screen_text(pilot.app)) is dubbed, str(audio))
+
+
 async def ended(pilot):
     await until(pilot, lambda: pilot.app.playback.playing is None)
     await pilot.pause()
@@ -457,6 +463,37 @@ async def test_the_count_of_the_list_follows_a_watched_episode(world):
 # Dub
 
 
+@pytest.mark.parametrize("audio", [Audio.SUB, Audio.DUB])
+async def test_only_the_list_of_the_audio_that_plays_says_playing(world, audio):
+    other = Audio.DUB if audio is Audio.SUB else Audio.SUB
+    async with world.start().run_test(size=NARROW) as pilot:
+        await opened(pilot, audio=audio)
+        await playing(pilot, world)
+
+        await turn(pilot, other)
+        assert "playing" not in states(pilot.app).values()
+
+        await turn(pilot, audio)
+        assert states(pilot.app)["1"] == "playing"
+
+
+async def test_a_rewatch_with_the_dub_that_is_closed_at_once_moves_nothing(world):
+    world.history.record(FRIEREN, 1, 1400, 1440)
+    async with world.start().run_test(size=NARROW) as pilot:
+        dub = pilot.app.backend.open(FRIEREN, Audio.DUB)
+        pilot.app.playback.play(dub, dub.episodes[0])  # as from the main screen
+        video = await world.viewer.video()
+        video.move(5)  # too short to be remembered, it stays watched
+        await opened(pilot)  # the list with subtitles
+        await pilot.press("up")
+
+        video.close()
+        await ended(pilot)
+
+        assert states(pilot.app)["1"] == "watched"
+        assert on(pilot.app) == 1
+
+
 async def test_d_changes_between_the_dub_and_the_subtitles(world):
     async with world.start().run_test(size=NARROW) as pilot:
         await opened(pilot)
@@ -525,12 +562,6 @@ def dub_without(world, *missing, count=12):
         return found
 
     world.site.episodes = fewer_in_the_dub
-
-
-async def turn(pilot, audio):
-    await pilot.press("d")
-    dubbed = audio is Audio.DUB
-    await until(pilot, lambda: ("English dub" in screen_text(pilot.app)) is dubbed, str(audio))
 
 
 async def test_coming_back_from_a_dub_that_is_behind_finds_the_cursor_where_it_was(world):
