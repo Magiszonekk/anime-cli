@@ -155,7 +155,8 @@ class FakeAccount:
             self.update_gate = None
             gate()
         self.updates.append(changes["num_watched_episodes"])
-        status = listed(changes["status"], changes["num_watched_episodes"])
+        state = changes.get("status") or self.lists[mal_id].state
+        status = listed(state, changes["num_watched_episodes"])
         self.lists[mal_id] = status
         return status
 
@@ -438,3 +439,55 @@ def test_a_question_about_a_title_is_given_up_after_a_few_seconds(
     assert account.timeouts == [0.2]
     assert messages == ["Could not reach MyAnimeList: timed out."]
     gate.opened.set()
+
+
+DECISIONS = [("dropped", False), ("on_hold", False), ("plan_to_watch", False), ("completed", True)]
+
+
+@pytest.mark.parametrize(("state", "rewatching"), DECISIONS)
+def test_a_later_decision_on_mal_stands(tracker, history, account, messages, state, rewatching):
+    history.record(FRIEREN, 5, LENGTH, LENGTH)
+    account.lists[52991] = listed(state, 2, time.time() + 60, rewatching)
+
+    assert tracker.send()
+    assert account.updates == []
+    assert messages == []
+    assert history.unsent() == []  # it counts as sent, nothing brings it up again
+
+
+@pytest.mark.parametrize(("state", "rewatching"), DECISIONS)
+def test_an_episode_watched_after_a_decision_is_sent(tracker, history, account, state, rewatching):
+    account.lists[52991] = listed(state, 2, time.time() - 60, rewatching)
+    history.record(FRIEREN, 5, LENGTH, LENGTH)
+
+    assert tracker.send()
+    assert account.updates == [5]
+
+
+@pytest.mark.parametrize("state", ["watching", None])
+def test_a_later_count_or_removal_does_not_keep_an_episode_back(tracker, history, account, state):
+    history.record(FRIEREN, 5, LENGTH, LENGTH)
+    if state:  # the count was lowered by hand, otherwise the title was taken off the list
+        account.lists[52991] = listed(state, 2, time.time() + 60)
+
+    assert tracker.send()
+    assert account.updates == [5]
+
+
+def test_what_the_program_has_written_itself_is_no_decision(tracker, history, account):
+    """In a rewatch, on a computer whose clock is behind the one of MyAnimeList."""
+
+    def update(mal_id, changes):
+        account.updates.append(changes["num_watched_episodes"])
+        count, later = changes["num_watched_episodes"], time.time() + 3600
+        account.lists[mal_id] = listed("completed", count, later, is_rewatching=True)
+        return account.lists[mal_id]
+
+    account.update = update
+    account.lists[52991] = listed("completed", 0, time.time() - 60, is_rewatching=True)
+
+    for episode in (1, 2):
+        history.record(FRIEREN, episode, LENGTH, LENGTH)
+        assert tracker.send()
+
+    assert account.updates == [1, 2]

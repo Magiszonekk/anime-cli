@@ -29,6 +29,7 @@ class _Login:
     def __init__(self, account: MyAnimeList | None) -> None:
         self.account = account
         self.listed: dict[int, ListStatus] = {}  # by MAL id, as titles() has brought it
+        self.written: dict[int, float] = {}  # by MAL id, when the entry was changed by send()
         self.failure: MalError | None = None  # of the latest request, None if that went well
         self.failed_at = 0.0
         self.refusal: MalError | None = None  # MyAnimeList will not have it, until a new login
@@ -141,8 +142,10 @@ class Tracker:
                 if anime.mal_id is None:
                     continue
                 title = printable(anime.title)
+                viewing = self._history.progress(anime).get(episode)
+                watched_at = viewing.updated_at if viewing else 0.0
                 try:
-                    self._send(login, anime.mal_id, title, episode)
+                    self._send(login, anime.mal_id, title, episode, watched_at)
                 except Rejected as error:
                     # Repeating it would not help, but the next episode will be a new attempt.
                     self._tell(login, f"{title}, episode {episode:g}: {self._describe(error)}")
@@ -157,14 +160,20 @@ class Tracker:
                 self._history.mark_sent(anime, episode)
             return True
 
-    def _send(self, login: _Login, mal_id: int, title: str, episode: float) -> None:
+    def _send(
+        self, login: _Login, mal_id: int, title: str, episode: float, watched_at: float
+    ) -> None:
         """Put an episode on the list, unless the account is switched before that."""
         status, total = login.account.progress(mal_id)
         login.failure = None
+        own = status is not None and status.updated_at == login.written.get(mal_id)
+        if not own and _set_aside(status, watched_at):
+            return  # what the user has decided there since then stands
         changes = changes_for(status, total, episode)
         if not changes or login is not self._login:
             return
         status = login.account.update(mal_id, changes)
+        login.written[mal_id] = status.updated_at
         done = status.state is ListState.COMPLETED and not status.is_rewatching
         progress = "completed" if done else f"{status.watched} of {total or '?'}"
         self._tell(login, f"  MyAnimeList: {title}, {progress}")
@@ -193,6 +202,14 @@ def _ask(account: MyAnimeList, mal_id: int) -> ListStatus | None:
         return answer.result(STATUS_TIMEOUT)[0]
     except TimeoutError:
         raise MalError("Could not reach MyAnimeList: timed out.") from None
+
+
+def _set_aside(status: ListStatus | None, watched_at: float) -> bool:
+    """Whether the title was put away or started over on MyAnimeList after the viewing."""
+    if status is None or status.updated_at <= watched_at:
+        return False
+    away = (ListState.DROPPED, ListState.ON_HOLD, ListState.PLANNED)
+    return status.is_rewatching or status.state in away
 
 
 def changes_for(
