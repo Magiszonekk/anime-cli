@@ -125,6 +125,7 @@ class AnimeApp(App[None]):
         self.playback.ended.subscribe(self, self._episode_ended)
         self.watch(self, "theme", self._theme_chosen, init=False)
         self.screen_change_signal.subscribe(self, self._screen_changed)
+        self.watch(self, "app_focus", self._focus_changed, init=False)
         self.load_list()
 
     def on_ready(self) -> None:
@@ -329,7 +330,17 @@ class AnimeApp(App[None]):
         # Published a few times a second, only the start and the end matter here.
         if (playing is not None) != self._playing:
             self._playing = playing is not None
-            self.refresh_bindings()
+            self._refresh_footers()
+
+    def _focus_changed(self, focused: bool) -> None:
+        # A footer takes no news while the terminal is not selected, and Textual then asks only
+        # the screen on top to say it again.
+        if focused:
+            self._refresh_footers()
+
+    def _refresh_footers(self) -> None:
+        for screen in self.screen_stack:  # refresh_bindings() misses those under a window
+            screen.refresh_bindings()
 
     def _episode_ended(self, ended: Ended) -> None:
         self.titles_changed.publish(None)

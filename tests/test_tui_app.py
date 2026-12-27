@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from fakes import FRIEREN
+from textual import events
 from textual.app import App
 from textual.binding import Binding
 from textual.command import CommandList
@@ -406,6 +407,33 @@ async def test_stop_stays_in_the_footer_of_a_screen_that_was_covered():
         await pilot.pause()
         app.pop_screen()
         await until(pilot, lambda: ("x", "Stop") not in footer(app))
+
+
+@pytest.mark.parametrize("away", [False, True], ids=["", "while the terminal is not selected"])
+@pytest.mark.anyio
+async def test_the_footer_under_a_window_stops_offering_stop_when_nothing_plays(away):
+    """The viewer closes the player in its own window, so the terminal is often not selected."""
+    app = make_app()
+    async with app.run_test() as pilot:
+        below = app.screen
+
+        def offered():
+            return [key.description for key in below.query(FooterKey)]
+
+        app.playback.start()
+        await until(pilot, lambda: "Stop" in offered())
+        await pilot.press("a")
+        await until(pilot, lambda: app.screen is not below)
+
+        if away:
+            app.post_message(events.AppBlur())
+            await pilot.pause()
+        app.playback.stop()
+        if away:
+            await pilot.pause()
+            app.post_message(events.AppFocus())
+
+        await until(pilot, lambda: "Stop" not in offered())
 
 
 @pytest.mark.anyio
