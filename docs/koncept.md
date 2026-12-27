@@ -84,6 +84,8 @@ Historia leży lokalnie w SQLite.
 - Działa to też w drugą stronę: gdy lista w MAL jest dalej i zmieniła się później niż historia,
   `anime continue` idzie od niej.
 - Kłopoty z MAL nie przerywają oglądania, program tylko o nich mówi.
+- Gdy w trakcie wysyłania logowanie zmieni się w drugim oknie programu, odcinek nie idzie na listę,
+  tylko czeka na następne wysyłanie. Inaczej licznik z jednego konta mógłby nadpisać drugie.
 - Logowanie: OAuth 2.0 z PKCE (MAL obsługuje tylko metodę `plain`), powrót na
   `http://localhost:8765/callback`. Gdy przeglądarka jest na innym komputerze, adres powrotu
   można wkleić w terminalu.
