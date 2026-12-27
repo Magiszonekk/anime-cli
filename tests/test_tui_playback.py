@@ -331,6 +331,29 @@ async def test_an_episode_asked_for_again_resumes_where_the_closing_player_left_
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("ask", ["play", "play_next"])
+async def test_an_episode_that_has_just_closed_can_be_asked_for_before_the_screens_know(
+    ask, app, session, viewer
+):
+    async with app.run_test():
+        play(app, session, 1)
+        video = await viewer.video()
+        video.move(600)
+        video.close()
+        for thread in threads():
+            thread.join(10)  # on purpose in the interface's thread, so that it cannot hear of it
+
+        if ask == "play":
+            play(app, session, 1)
+        else:
+            app.playback.play_next(FRIEREN, Audio.SUB)
+
+        assert (await viewer.video()).title == "Frieren, episode 1"
+        await until(lambda: app.ended)
+        assert app.playback.playing is not None
+
+
+@pytest.mark.anyio
 async def test_the_same_episode_in_the_other_audio_replaces_it(app, backend, session, viewer):
     async with app.run_test():
         play(app, session, 1)

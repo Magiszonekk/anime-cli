@@ -94,6 +94,7 @@ class Playback:
         current = self._request
         if (
             current is not None
+            and not current.over
             and current.audio == session.audio
             and current.playing.episode is not None
             and current.playing.episode.number == episode.number
@@ -112,7 +113,7 @@ class Playback:
         the user when there is nothing left to watch.
         """
         current = self._request
-        if current is not None and current.audio == audio:
+        if current is not None and not current.over and current.audio == audio:
             now = current.playing
             if _same_title(now.anime, anime) and (
                 now.position is None or not is_finished(now.position, now.duration)
@@ -260,6 +261,7 @@ class Playback:
             self._hand_over(self._update, request)
 
         def on_saved(progress: Progress | None) -> None:
+            request.over = True  # at once, the interface only hears of it a little later
             self._hand_over(self._saved, request, Ended(session.anime, episode, progress))
 
         session.max_height = self._settings.max_height
@@ -288,6 +290,7 @@ class _Request:
         self.audio = audio
         self.stop = threading.Event()  # set by the interface when it wants something else
         self.seen = False  # whether there has been a picture
+        self.over = False  # its player is closed, asking for the same again starts anew
 
 
 def _same_title(one: Anime, other: Anime) -> bool:
