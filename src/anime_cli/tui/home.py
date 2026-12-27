@@ -13,6 +13,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
+from textual.widget import Widget
 from textual.widgets import Footer, Input, Static
 
 from anime_cli.describe import describe_upcoming
@@ -116,11 +117,6 @@ class HomeScreen(Screen[None]):
         )
         self._about = About(id="about")
 
-    async def on_compose(self) -> None:
-        # With app.run() the first screen of a mode composes before it is on the stack, and an
-        # Input mounted then crashes the program. After one turn of the loop it is there.
-        await asyncio.sleep(0)
-
     def compose(self) -> ComposeResult:
         yield TabBar([pane.name for pane in self._panes])
         yield Choices()
@@ -134,6 +130,12 @@ class HomeScreen(Screen[None]):
             yield self._about
         yield PlaybackBar()
         yield Footer()
+
+    async def mount_composed_widgets(self, widgets: list[Widget]) -> None:
+        # With app.run() the first screen of a mode composes before it is on the stack, and an
+        # Input mounted then crashes the program. After one turn of the loop it is there.
+        await asyncio.sleep(0)
+        await super().mount_composed_widgets(widgets)
 
     def on_mount(self) -> None:
         self.app.titles_changed.subscribe(self, self._titles_changed)
