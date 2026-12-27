@@ -782,6 +782,26 @@ async def test_a_screen_opened_during_playback_shows_it_at_once(app, session, vi
 
 
 @pytest.mark.anyio
+async def test_goes_on_after_the_screen_that_started_it_is_closed(app, session, viewer):
+    class Starting(Watching):
+        BINDINGS = [("enter", "start", "Play")]
+
+        def action_start(self):
+            play(app, session, 1)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(Starting())
+        await pilot.press("enter")
+        video = await viewer.video()
+        app.pop_screen()
+        await pilot.pause()
+
+        video.move(754)
+
+        await until(lambda: "12:34" in app.line())
+
+
+@pytest.mark.anyio
 async def test_the_bar_follows_the_width_of_the_terminal(app, session, viewer):
     async with app.run_test(size=(140, 40)) as pilot:
         play(app, session, 1)
