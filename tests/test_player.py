@@ -747,3 +747,45 @@ def test_a_line_in_mpv_conf_does_not_move_the_end_of_an_episode(line, stream, fa
     finally:
         running.stop.set()
     assert log.servers == ["good"]
+
+
+def test_an_mpv_that_lacks_a_library_is_not_silent(fake_mpv):
+    complaint = "mpv: error while loading shared libraries: libplacebo.so.351"
+    fake_mpv(f"print({complaint!r}, file=sys.stderr)\nsys.exit(127)")
+
+    with pytest.raises(PlayerError, match=r"status 127(.|\n)*libplacebo"):
+        play(ANY, "Test")
+
+
+@pytest.mark.parametrize("display", [None, ":0"])
+def test_says_that_there_is_no_graphical_session(display, fake_mpv, monkeypatch):
+    for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+        monkeypatch.delenv(name, raising=False)
+    if display:
+        monkeypatch.setenv("DISPLAY", display)
+    fake_mpv("print('Error opening/initializing the VO window.')\nsys.exit(1)")
+
+    with pytest.raises(PlayerError) as failure:
+        play(ANY, "Test")
+
+    if display:
+        assert "VO window" in str(failure.value)
+    else:
+        sentence = "mpv cannot open a window because there is no graphical session."
+        assert str(failure.value) == sentence
+
+
+def test_shows_only_a_few_lines_of_what_mpv_printed(fake_mpv):
+    fake_mpv("""
+import os
+for number in [1, 2, 3, 4, 5, 6, 7, 8, 8]:
+    print(f"[ao/pipewire] trouble {number}", flush=True)
+os.kill(os.getpid(), 11)
+""")
+
+    with pytest.raises(PlayerError) as failure:
+        play(ANY, "Test")
+
+    headline, *lines = str(failure.value).splitlines()
+    assert headline == "mpv stopped unexpectedly (status -11)."
+    assert lines == [f"[ao/pipewire] trouble {number}" for number in range(4, 9)]

@@ -2,10 +2,13 @@
 
 import json
 import math
+import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
+import textwrap
 import threading
 import time
 from collections import deque
@@ -297,6 +300,12 @@ def _readable(subtitles: Sequence[Subtitle], languages: Sequence[str]) -> list[S
     )
 
 
+def _excerpt(output: str) -> str:
+    """The last five different lines that mpv printed, short enough for a notification."""
+    lines = dict.fromkeys(line.strip() for line in output.splitlines() if line.strip())
+    return "\n".join(textwrap.shorten(line, 100, placeholder=" …") for line in list(lines)[-5:])
+
+
 class _Closed(Exception):
     """mpv ended the connection."""
 
@@ -429,11 +438,17 @@ class _Mpv:
         if self._stop_wanted():
             return  # how mpv ends does not matter any more, __exit__ sees to it
         status = self._process.wait()
-        # 1 means that mpv could not start, a negative status that a signal killed it.
-        if status == 1 or status < 0:
-            self._output.seek(0)
-            output = self._output.read().decode(errors="replace").strip()
-            raise PlayerError(f"mpv stopped unexpectedly (status {status}).\n{output}".rstrip())
+        # 1 and 127 mean that mpv could not start, the latter for want of a library. A negative
+        # status means that a signal killed it.
+        if status not in (1, 127) and status >= 0:
+            return
+        self._output.seek(0)
+        output = self._output.read().decode(errors="replace")
+        display = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        if status == 1 and "VO window" in output and sys.platform == "linux" and not display:
+            raise PlayerError("mpv cannot open a window because there is no graphical session.")
+        message = f"mpv stopped unexpectedly (status {status}).\n{_excerpt(output)}"
+        raise PlayerError(message.rstrip())
 
     def _receive(self, timeout: float | None = None) -> dict[str, Any]:
         deadline = math.inf if timeout is None else time.monotonic() + timeout
