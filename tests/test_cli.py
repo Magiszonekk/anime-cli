@@ -1,5 +1,7 @@
 """Runs whole commands with a fake site, player and menu."""
 
+import json
+import socket
 import sys
 import time
 from dataclasses import replace
@@ -19,10 +21,12 @@ from fakes import (
     watched,
 )
 
-from anime_cli import cli, player, session
+from anime_cli import cli, login, player, session
 from anime_cli.cli import main
+from anime_cli.credentials import client_id_path, write_private
 from anime_cli.history import History
 from anime_cli.mal import (
+    TIMEOUT,
     Airing,
     InvalidClientId,
     LoginRequired,
@@ -442,6 +446,66 @@ def test_mal_does_not_get_in_the_way_of_watching(viewer, menu, mal, capsys):
     assert main(["sync"]) == 0
     assert mal.listed[52991].listed.watched == 2
     assert capsys.readouterr().out.endswith("MyAnimeList is up to date.\n")
+
+
+def test_a_silent_mal_hardly_holds_up_an_episode_and_is_named_once(
+    monkeypatch, viewer, menu, capsys
+):
+    viewer.stops = [LENGTH, 600]
+    menu.answers = ["Quit"]
+    main(["search", "frieren", "-e", "1"])  # not logged in yet, so it waits to be sent
+    token = {"access": "a", "refresh": "r", "renew_at": time.time() + 3600}
+    write_private(login.token_path(), json.dumps(token))
+    write_private(client_id_path(), "abc123")
+    monkeypatch.setattr(cli, "open_account", login.open_account)
+    monkeypatch.setattr(cli, "is_logged_in", login.is_logged_in)
+    monkeypatch.setattr(cli, "QUICK_TIMEOUT", 0.2)
+    capsys.readouterr()
+
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # takes connections, says nothing
+        url = f"http://127.0.0.1:{silent.getsockname()[1]}/v2/"
+        monkeypatch.setattr("anime_cli.mal.API", url)
+        began = time.monotonic()
+        assert main(["continue"]) == 0
+
+    assert time.monotonic() - began < TIMEOUT
+    assert viewer.titles[-1] == "Frieren, episode 2"
+    printed = capsys.readouterr()
+    assert (printed.out + printed.err).count("Could not reach MyAnimeList: timed out.") == 1
+    assert printed.err == "Only showing what was watched here.\n"
+
+
+@pytest.mark.parametrize(
+    ("command", "about_the_list"),
+    [
+        (["search", "frieren", "-e", "2"], False),
+        (["continue"], False),
+        (["season"], False),
+        (["list"], False),
+        (["list", "planned"], True),
+        (["new"], True),
+        (["sync"], True),
+        (["login"], True),
+    ],
+)
+def test_mal_gets_less_time_when_somebody_is_waiting_to_watch(
+    monkeypatch, viewer, menu, mal, command, about_the_list
+):
+    asked = []
+
+    def open_account(client_id=None, timeout=TIMEOUT):
+        asked.append(timeout)
+        return mal
+
+    monkeypatch.setattr(cli, "open_account", open_account)
+    mal.logged_in = True
+    mal.titles = [on_mal(FRIEREN)]
+    menu.answers = [None]
+    viewer.stops = [600]
+
+    assert main(command) == 0
+    assert asked == [TIMEOUT if about_the_list else cli.QUICK_TIMEOUT]
+    assert cli.QUICK_TIMEOUT <= 5
 
 
 def test_sync_names_titles_that_mal_cannot_hold(site, viewer, menu, mal, capsys):

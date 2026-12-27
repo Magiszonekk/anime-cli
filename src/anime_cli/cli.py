@@ -22,7 +22,15 @@ from anime_cli.describe import (
 from anime_cli.history import History, HistoryError
 from anime_cli.library import Title, combine, find_new_episodes
 from anime_cli.login import is_logged_in, log_in, log_out, open_account
-from anime_cli.mal import Airing, InvalidClientId, ListState, LoginRequired, MalError, season_at
+from anime_cli.mal import (
+    TIMEOUT,
+    Airing,
+    InvalidClientId,
+    ListState,
+    LoginRequired,
+    MalError,
+    season_at,
+)
 from anime_cli.menu import MenuError, choose
 from anime_cli.models import Audio, Episode, Stream
 from anime_cli.player import PlayerError
@@ -39,6 +47,9 @@ LISTS = {
     "completed": ListState.COMPLETED,
     "dropped": ListState.DROPPED,
 }
+
+# Seconds that MyAnimeList gets for an answer when somebody is waiting to watch.
+QUICK_TIMEOUT = 4.0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -153,10 +164,24 @@ def _parser() -> argparse.ArgumentParser:
 
 
 @contextmanager
-def _tracking(history: History, required: bool = False) -> Iterator[Tracker]:
-    """Open the user's account, if they have one, and send what is left from last time."""
-    with open_account() if required or is_logged_in() else nullcontext() as account:
-        tracker = Tracker(history, account, describe=_explain)
+def _tracking(
+    history: History, required: bool = False, told: set[str] | None = None
+) -> Iterator[Tracker]:
+    """Open the user's account, if they have one, and send what is left from last time.
+
+    A command that requires the account is about the list and waits for it as usual. Any other
+    one is about watching. What the tracker says is wrong is added to ``told``.
+    """
+
+    def describe(error: MalError) -> str:
+        reason = _explain(error)
+        if told is not None:
+            told.add(reason)
+        return reason
+
+    timeout = TIMEOUT if required else QUICK_TIMEOUT
+    with open_account(timeout=timeout) if required or is_logged_in() else nullcontext() as account:
+        tracker = Tracker(history, account, describe=describe)
         tracker.send()
         yield tracker
 
@@ -186,8 +211,9 @@ def _search(args: argparse.Namespace, history: History) -> int:
 
 
 def _continue(args: argparse.Namespace, history: History) -> int:
-    with _tracking(history) as tracker:
-        titles = _unfinished(history, tracker)
+    told: set[str] = set()
+    with _tracking(history, told=told) as tracker:
+        titles = _unfinished(history, tracker, told)
         if not titles:
             print("Nothing to continue. Start with: anime search <title>")
             return 0
@@ -258,9 +284,10 @@ def _season(args: argparse.Namespace, history: History) -> int:
 
 def _list(args: argparse.Namespace, history: History) -> int:
     state = LISTS[args.which]
-    with _tracking(history, required=state is not None) as tracker:
+    told: set[str] = set()
+    with _tracking(history, required=state is not None, told=told) as tracker:
         if state is None:
-            titles = _unfinished(history, tracker)
+            titles = _unfinished(history, tracker, told)
             labels = [describe_unfinished(title) for title in titles]
         else:
             titles = combine(history.entries(), tracker.titles())
@@ -283,7 +310,7 @@ def _list(args: argparse.Namespace, history: History) -> int:
     return 0
 
 
-def _unfinished(history: History, tracker: Tracker) -> list[Title]:
+def _unfinished(history: History, tracker: Tracker, told: set[str]) -> list[Title]:
     """Return what `continue` and `list` offer, from the history and the list together.
 
     When the list cannot be fetched, the history has to do.
@@ -291,7 +318,9 @@ def _unfinished(history: History, tracker: Tracker) -> list[Title]:
     try:
         listed = tracker.titles()
     except MalError as error:
-        print(f"Only showing what was watched here. {_explain(error)}", file=sys.stderr)
+        reason = _explain(error)
+        note = "" if reason in told else f" {reason}"  # else sending has just said it
+        print(f"Only showing what was watched here.{note}", file=sys.stderr)
         listed = []
     return [title for title in combine(history.entries(), listed) if title.is_unfinished]
 
