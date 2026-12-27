@@ -172,6 +172,8 @@ class NewPane(Pane):
             return "New episodes come from your MyAnimeList list. Press a to log in."
         if self._found is None:
             return ""  # it is asked for when the tab is opened
+        if self.app.backend.user_name is None:  # without the list nothing can be told apart
+            return f"Your MyAnimeList list has not been loaded. {_RETRY}"
         if self._found.unchecked:
             return f"No new episodes found, but not every show could be checked. {_RETRY}"
         return "No new episodes of the shows you are watching. Press r to look again."

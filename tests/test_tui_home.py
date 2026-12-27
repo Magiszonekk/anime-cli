@@ -620,6 +620,22 @@ async def test_new_shows_nothing_of_the_old_account_when_the_new_list_cannot_be_
         assert "tester" not in screen_text(app)
 
 
+async def test_new_does_not_say_there_is_nothing_while_the_list_is_fetched_anew(world):
+    airing(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        await pilot.press("1")
+        world.mal.responds.clear()
+        app.backend.reconnect()  # as a load does that finds another login saved
+        app.load_list()
+        await pilot.press("2")
+        assert sentence(app) == "Your MyAnimeList list has not been loaded. Press r to try again."
+
+        world.mal.responds.set()
+        await until(pilot, lambda: titles(app) == ["Frieren", "The Apothecary Diaries"])
+
+
 async def test_an_old_failure_of_new_does_not_outlast_the_account(world):
     airing(world)
     async with running(world) as (pilot, app):
@@ -798,6 +814,7 @@ async def test_a_click_into_the_empty_search_tab_leaves_typing_to_the_field(worl
     async with running(world) as (pilot, app):
         await pilot.press("5", "f", "r")
         await pilot.click(offset=(20, 12))
+        await until(pilot, lambda: focus(app) == "field")
         await pilot.press("q")
 
         assert app.is_running
