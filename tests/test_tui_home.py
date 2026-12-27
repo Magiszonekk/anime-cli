@@ -808,6 +808,35 @@ async def test_logging_out_takes_away_everything_of_the_account(world):
         assert titles(app) == ["One Piece"]
 
 
+async def test_nothing_of_the_old_account_stays_while_the_new_list_is_on_its_way(world):
+    airing(world)
+    world.mal.listed[OSHI.mal_id] = on_mal(OSHI, listed=watched("plan_to_watch", 0))
+    viewed(world, ONE_PIECE, 1178)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        await pilot.press("a")
+        world.mal.listed = {}  # somebody else logs in, and their list is slow to come
+        world.mal.responds.clear()
+        app.account_changed()  # what the window does then
+        await pilot.press("escape")
+
+        assert "tester" not in screen_text(app)
+        assert sentence(app) == "Loading…"  # not the new episodes of the other one
+        await pilot.press("4")
+        assert sentence(app) == "Loading…"
+        await pilot.press("1")
+        assert titles(app) == ["One Piece"]  # what was watched here
+        assert "↻" in screen_text(app)
+
+        world.mal.responds.set()
+        await wait_for(pilot, "tester")
+        await pilot.press("2")
+        await shows(pilot, "No new episodes of the shows you are watching.")
+        await pilot.press("4")
+        await shows(pilot, "Nothing on your Planned list.")
+
+
 async def test_what_was_missing_is_loaded_once_it_is_there(world):
     seasons(world)
     airing(world)
