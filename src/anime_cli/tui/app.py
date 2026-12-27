@@ -156,11 +156,15 @@ class AnimeApp(App[None]):
     def account_changed(self) -> None:
         """Start using the Client ID and the login that are saved now, after one has changed."""
         self.backend.reconnect()
+        self._load_list_anew()
+        self.titles_changed.publish(None)  # at once, what came from the old account is gone
+
+    def _load_list_anew(self) -> None:
+        """Fetch the list, and drop what a running fetch brings, it can be out of date."""
         if self._list_job is not None:
             self._list_job.cancel()
             self._list_job = None
         self.load_list()
-        self.titles_changed.publish(None)  # at once, what came from the old account is gone
 
     def open_title(self, anime: Anime, audio: Audio = Audio.SUB) -> None:
         """Show the screen of a title."""
@@ -331,7 +335,7 @@ class AnimeApp(App[None]):
         self.titles_changed.publish(None)
         finished = ended.progress is not None and ended.progress.finished
         if finished and self.backend.access is Access.ACCOUNT:
-            self.load_list()  # it has a new count, which the screens show
+            self._load_list_anew()  # it has a new count, which the screens show
 
 
 def _scrolls_nothing(node: DOMNode, action: str) -> bool:

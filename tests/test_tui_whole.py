@@ -9,11 +9,12 @@ import struct
 import subprocess
 import sys
 import termios
+import threading
 import time
 from pathlib import Path
 
 import pytest
-from fakes import FRIEREN
+from fakes import FRIEREN, on_mal, watched
 from tui_fakes import until, wait_for
 
 from anime_cli.history import History
@@ -41,6 +42,40 @@ async def test_a_finished_episode_gets_from_the_player_to_the_list(world):
         assert title.last.episode == 1
         # The list is loaded again by itself, so the screens know the new count as well.
         await until(pilot, lambda: app.backend.titles()[0].status is not None)
+        assert app.backend.titles()[0].status.watched == 1
+
+
+@pytest.mark.anyio
+async def test_the_count_is_right_after_an_episode_that_ends_while_the_list_is_loading(world):
+    """What that load brings was asked for before the episode went on the list."""
+    world.mal.logged_in = True
+    world.mal.listed = {FRIEREN.mal_id: on_mal(FRIEREN, listed=watched("watching", 0, 5.0))}
+    fetched, answer = threading.Event(), threading.Event()
+    answer.set()
+    my_list = world.mal.my_list
+
+    def slow_list():
+        rows = my_list()  # what MyAnimeList has when it is asked
+        fetched.set()
+        assert answer.wait(20)
+        return rows
+
+    world.mal.my_list = slow_list
+    app = world.start()
+    async with app.run_test(size=(100, 24)) as pilot:
+        await until(pilot, lambda: app.backend.user_name == "tester" and not app.list_loading)
+        app.playback.play_next(FRIEREN, Audio.SUB)
+        video = await world.viewer.video()
+        fetched.clear()
+        answer.clear()
+        app.load_list()  # r, or a slow load since the start
+        await until(pilot, fetched.is_set)
+
+        video.finish()
+        await until(pilot, lambda: world.mal.listed[FRIEREN.mal_id].listed.watched == 1)
+        answer.set()
+
+        await until(pilot, lambda: not app.list_loading)
         assert app.backend.titles()[0].status.watched == 1
 
 
