@@ -1,5 +1,6 @@
 import stat
 from functools import partial
+from pathlib import Path
 
 import httpx
 import pytest
@@ -175,3 +176,28 @@ def test_no_temporary_file_is_left_when_saving_fails(monkeypatch, tmp_path, fail
         write_private(target, "new")
     assert [path.name for path in target.parent.iterdir()] == ["file"]
     assert target.read_text() == "old"
+
+
+def test_client_id_file_that_cannot_be_opened_is_replaced(monkeypatch, typed):
+    """A run with sudo can leave it to root."""
+    write_private(client_id_path(), GOOD)
+    read_text = Path.read_text
+    theirs = [True]
+
+    def read(path, *args, **kwargs):
+        if theirs and path == client_id_path():
+            raise PermissionError(13, "Permission denied")
+        return read_text(path, *args, **kwargs)
+
+    def save_as_the_user(path, text):
+        write_private(path, text)
+        theirs.clear()  # the new file is the user's own
+
+    monkeypatch.setattr(Path, "read_text", read)
+    monkeypatch.setattr(credentials, "write_private", save_as_the_user)
+    assert load_client_id() is None
+    typed(GOOD)
+
+    connect().close()
+
+    assert load_client_id() == GOOD

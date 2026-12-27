@@ -28,9 +28,12 @@ def load_client_id() -> str | None:
     """Return the saved Client ID, None when there is none.
 
     A file with something else in it counts as none, it must not end up in an error message.
+    So does a file that cannot be opened, saving a new one replaces it.
     """
-    path = client_id_path()
-    client_id = path.read_text(errors="replace").strip() if path.exists() else ""
+    try:
+        client_id = client_id_path().read_text(errors="replace").strip()
+    except OSError:  # there is no file, or a run with sudo has left it to root
+        return None
     return client_id if _could_be_one(client_id) else None
 
 
