@@ -1335,10 +1335,13 @@ def test_request_waits_for_a_renewal_no_longer_than_for_its_own_answer(site):
     assert site.renewals == ["refresh-1"]
 
 
-def test_usual_request_waits_no_longer_for_the_new_token_than_for_its_answer(site, monkeypatch):
+@pytest.mark.parametrize("due", [{}, {"renew_in": -1}], ids=["not due yet", "due already"])
+def test_usual_request_waits_no_longer_for_the_new_token_than_for_its_answer(
+    site, monkeypatch, due
+):
     monkeypatch.setattr(login, "TIMEOUT", 2)  # the usual one
     site.issued = 1
-    save_token(access="revoked")
+    save_token(access="revoked", **due)
     with open_account(timeout=2) as account:
         with login._locked(login._RENEWAL_LOCK):  # as a renewal that hangs holds it
             began = time.monotonic()

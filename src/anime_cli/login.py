@@ -17,7 +17,7 @@ import threading
 import time
 from collections.abc import Generator, Iterator
 from concurrent.futures import Future
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -483,8 +483,10 @@ class Login(httpx.Auth):
         if time.time() >= token.renew_at:
             unrenewed, renewal = token, self._renew(token)
             if not hurried:  # somebody who is goes on with the old token at once
-                with suppress(TimeoutError):  # if it fails, the old token may still work
-                    renewal.result(patience)
+                try:
+                    renewal.result(patience)  # if it fails, the old token may still work
+                except TimeoutError:
+                    patience = 0  # a request waits that long only once
         # More than one other token may have to be tried: what somebody else has saved can be
         # out of date too, and then it has to be renewed like our own.
         for more in (2, 1, 0):  # how often it can still be sent again
