@@ -153,8 +153,12 @@ async def listen(pilot):
     return listener
 
 
+def footer_keys(app):
+    return [key for key in app.screen.query(FooterKey) if key.display]
+
+
 def footer(app):
-    return [(key.key, key.description) for key in app.screen.query(FooterKey)]
+    return [(key.key, key.description) for key in footer_keys(app)]
 
 
 def toasts(app):
@@ -438,20 +442,20 @@ class Episodes(Widget, can_focus=True):
 async def test_the_footer_fits_80_columns_also_with_the_keys_of_a_screen():
     app = make_app()
     async with app.run_test(size=(80, 24)) as pilot:
-        # The keys of the title screen in docs/tui.md, the longest footer there is.
-        for key, text in [("slash", "Filter"), ("d", "Dub"), ("r", "Refresh"), ("escape", "Back")]:
+        # The main screen in docs/tui.md with a filter on, the longest footer there is.
+        keys = [("slash", "Filter"), ("escape", "End filter"), ("p", "Play"), ("r", "Refresh")]
+        for key, text in keys:
             app.screen._bindings.bind(key, key, text, key_display="/" if key == "slash" else None)
         episodes = Episodes()
         await app.screen.mount(episodes)
         episodes.focus()
         app.playback.start()
-        await until(pilot, lambda: len(footer(app)) == 9)
-        await until(pilot, lambda: all(key.region.area for key in app.screen.query(FooterKey)))
+        await until(pilot, lambda: ("x", "Stop") in footer(app))
+        await until(pilot, lambda: all(key.region.area for key in footer_keys(app)))
 
-        assert [key for key, _ in footer(app)][-4:] == ["x", "a", "question_mark", "ctrl+p"]
-        *keys, palette = app.screen.query(FooterKey)
-        assert max(key.region.right for key in keys) <= palette.region.x
-        assert palette.region.right <= 80
+        assert [key for key, _ in footer(app)][-3:] == ["x", "a", "question_mark"]
+        assert len(footer(app)) == 8
+        assert app.screen.query_one(Footer).max_scroll_x == 0  # nothing is beyond the edge
 
 
 def listed_keys(app):

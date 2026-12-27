@@ -78,12 +78,14 @@ class AnimeApp(App[None]):
         ),
         Binding("q", "quit", "Quit", show=False, priority=True),
     ]
-    # The footer: one column less for each key, so that those of a screen fit beside the ones
-    # above in 80 columns. The palette: dim text is hard to read on the terminal's own colours.
+    # The footer: one column less for each key, and the palette is only in the list of keys. So
+    # those of a screen fit beside the ones above in 80 columns, also with a filter on while an
+    # episode is playing. The palette: dim text is hard to read on the terminal's own colours.
     CSS = """
     FooterKey {
         .footer-key--key { padding: 0; }
         .footer-key--description { padding: 0 1; }
+        &.-command-palette { display: none; }
     }
     CommandPalette:ansi > .command-palette--help-text {
         text-style: not dim not bold;

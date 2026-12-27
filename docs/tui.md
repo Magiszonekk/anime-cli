@@ -18,7 +18,7 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
                                                            │ Barely surviving in a barrel
                                                            │ after passing through a...
  ▶ Frieren, episode 12   12:34 / 24:00   ━━━━━━━━━━━╸───────────
- enter Open   p Play   / Filter   r Refresh   a Account   ? Keys
+ enter Open   / Filter   p Play   r Refresh   a Account   ? Keys
 ```
 
 | Zakładka | Zawartość | Wymaga |
@@ -112,6 +112,8 @@ zalogowaniu listy odświeżają się same.
 - Kolory pochodzą tylko z motywu, więc działa każdy motyw Textuala, także `ansi-dark`, który
   bierze kolory terminala. Domyślny jest `nord`. Wybrany motyw i jakość są zapamiętywane.
 - Programu da się używać od 80×24 znaków. Panel z opisem pojawia się od 110 kolumn.
+- Stopka mieści się w 80 kolumnach także z włączonym filtrem i w trakcie odcinka. Dlatego nie ma
+  w niej palety ani `q`, wymienia je okno pod `?`.
 - Opis z MAL pokazujemy bez zmian, bo umowa API zabrania jego edycji.
 
 ## Moduły

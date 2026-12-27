@@ -640,7 +640,7 @@ class Browser(Vertical):
     its own by their id.
     """
 
-    BINDINGS = [Binding("escape", "end_filter", "End filter", show=False)]
+    BINDINGS = [Binding("escape", "end_filter", "End filter")]
 
     class Highlighted(Message):
         """The cursor has moved to another row, or there is no row any more.

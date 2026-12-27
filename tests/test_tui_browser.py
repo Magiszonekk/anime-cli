@@ -331,6 +331,19 @@ async def test_the_footer_names_enter_and_slash_only():
         assert "enter Play  / Filter" in screen_lines(pilot)[-1]
 
 
+async def test_the_footer_says_how_to_end_a_filter():
+    async with listing(TITLES) as (pilot, _):
+        await pilot.press("slash", "o", "enter")
+        await settle(pilot)
+
+        assert "esc End filter" in screen_lines(pilot)[-1]
+
+        await pilot.press("escape")
+        await settle(pilot)
+
+        assert "End filter" not in screen_lines(pilot)[-1]
+
+
 async def test_other_keys_reach_the_screen():
     async with listing(TITLES) as (pilot, _):
         await pilot.press("q", "1", "left", "right", "escape")
