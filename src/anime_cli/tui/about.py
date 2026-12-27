@@ -151,7 +151,7 @@ class About(VerticalScroll, can_focus=False):
             hint = " Press a to change it." if isinstance(self._problem, InvalidClientId) else ""
             return printable(f"No description. {self._problem}{hint}")
         if self.app.backend.access is Access.NOTHING:
-            return "Descriptions need a MyAnimeList Client ID. Press a to enter one."
+            return "Descriptions need a valid MyAnimeList Client ID. Press a to enter one."
         return "Loading…"
 
     def _missing(self) -> Anime | None:
