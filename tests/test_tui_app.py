@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from fakes import FRIEREN
+from textual.app import App
 from textual.binding import Binding
 from textual.command import CommandList
 from textual.containers import VerticalScroll
@@ -911,6 +912,27 @@ async def test_the_screen_is_laid_out_anew_after_a_notification_has_gone(window,
             await pilot.press("a")
 
         await until(pilot, lambda: app.screen in asked)
+
+
+@pytest.mark.anyio
+async def test_errors_stay_longer_than_other_messages(monkeypatch):
+    monkeypatch.setattr(tui.AnimeApp, "NOTIFICATION_TIMEOUT", App.NOTIFICATION_TIMEOUT)
+    app = make_app()
+    async with app.run_test(notifications=True) as pilot:
+        app.notify("Done.")
+        app.notify("Careful.", severity="warning")
+        app.notify("It failed.", severity="error")
+        app.screen.notify("A widget failed.", severity="error")  # like the screens do
+        app.notify("Briefly.", severity="error", timeout=2)
+        await until(pilot, lambda: len(app._notifications) == 5)
+
+        assert {news.message: news.timeout for news in app._notifications} == {
+            "Done.": 5,
+            "Careful.": 5,
+            "It failed.": 10,
+            "A widget failed.": 10,
+            "Briefly.": 2,
+        }
 
 
 @pytest.mark.anyio

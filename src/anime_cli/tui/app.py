@@ -56,6 +56,7 @@ QUALITIES = {"Best": None, "1080p": 1080, "720p": 720, "480p": 480, "360p": 360}
 FOCUS_MOVES = {"app.focus_next", "app.focus_previous"}
 # Seconds that the program gets to end after a signal, before it is ended the hard way.
 SIGNAL_TIMEOUT = 5
+ERROR_TIMEOUT = 10.0  # seconds that an error stays, the usual time is too short to read one
 
 
 class AnimeApp(App[None]):
@@ -179,6 +180,8 @@ class AnimeApp(App[None]):
         ``markup`` is ignored: a title like "[Oshi no Ko]" would be read as a tag, and widgets
         ask for markup without being told to. Can be called from any thread.
         """
+        if timeout is None and severity == "error":
+            timeout = max(ERROR_TIMEOUT, self.NOTIFICATION_TIMEOUT)  # never less than others
         super().notify(
             "\n".join(map(printable, message.splitlines())),
             title=printable(title),
