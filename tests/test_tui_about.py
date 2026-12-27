@@ -1,7 +1,6 @@
 """The description of a title, over the real app and backend and a stand-in for MyAnimeList."""
 
 import threading
-from collections import defaultdict
 from dataclasses import replace
 
 import pytest
@@ -55,9 +54,9 @@ async def after_a_moment(pilot, world):
     await witness.remove()
 
 
-async def answered(pilot):
-    """Wait until every request has its answer and the interface has seen it."""
-    await until(pilot, lambda: all(each.name != "anime-job" for each in threading.enumerate()))
+async def answered(pilot, about):
+    """Wait until the widget has the answers to all its requests."""
+    await until(pilot, lambda: not about._asking, "the answer")
     await pilot.pause()
 
 
@@ -124,7 +123,8 @@ async def test_only_the_synopsis_is_in_the_normal_colour(world, theme):
         assert look("Adventure") == look("2023") == look("Madhouse") != look(SYNOPSIS)
 
 
-async def test_moving_through_a_list_asks_only_about_the_title_it_stops_at(world):
+async def test_moving_through_a_list_asks_only_about_the_title_it_stops_at(world, monkeypatch):
+    monkeypatch.setattr("anime_cli.tui.about._DELAY", 1.0)  # longer than the moves take under load
     app = world.start()
     async with app.run_test(size=(80, 24)) as pilot:
         about = await open_about(pilot)
@@ -153,7 +153,8 @@ async def test_a_title_loaded_before_appears_at_once(world):
 
 
 async def test_a_late_answer_does_not_appear_under_another_title(world, monkeypatch):
-    answer, turns = world.mal.details, defaultdict(threading.Event)
+    answer = world.mal.details
+    turns = {anime.mal_id: threading.Event() for anime in (FRIEREN, FRIEREN_2)}
 
     def one_by_one(mal_id):
         found = answer(mal_id)
@@ -172,7 +173,7 @@ async def test_a_late_answer_does_not_appear_under_another_title(world, monkeypa
         await wait_for(pilot, f"Synopsis {FRIEREN_2.mal_id}.")
 
         turns[FRIEREN.mal_id].set()
-        await answered(pilot)
+        await answered(pilot, about)
         assert f"Synopsis {FRIEREN_2.mal_id}." in screen_text(app)
         assert f"Synopsis {FRIEREN.mal_id}." not in screen_text(app)
 
@@ -339,6 +340,40 @@ async def test_a_client_id_entered_meanwhile_brings_the_description(world, clien
         await wait_for(pilot, SYNOPSIS)
 
 
+async def test_an_error_from_before_the_client_id_was_changed_does_not_stay(world, monkeypatch):
+    answer, entered, asked = world.mal.details, threading.Event(), []
+
+    def the_first_fails_late(mal_id):
+        asked.append(mal_id)
+        if len(asked) == 1:
+            assert entered.wait(10)
+            raise MalError("Could not reach MyAnimeList.")
+        return answer(mal_id)
+
+    monkeypatch.setattr(world.mal, "details", the_first_fails_late)
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        changes = []
+        app.titles_changed.subscribe(about, changes.append)
+        about.show(FRIEREN)
+        await until(pilot, lambda: asked)
+
+        app.account_changed()
+        await until(pilot, lambda: changes)
+        entered.set()
+        await wait_for(pilot, SYNOPSIS)
+
+
+async def test_a_title_can_be_shown_before_the_widget_is_on_a_screen(world):
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = About()
+        about.show(FRIEREN)
+        await app.screen.mount(about)
+        await wait_for(pilot, SYNOPSIS)
+
+
 async def test_a_message_stays_until_something_else_is_shown(world):
     world.mal.responds.clear()
     app = world.start()
@@ -348,7 +383,7 @@ async def test_a_message_stays_until_something_else_is_shown(world):
         await until(pilot, lambda: world.mal.described == [FRIEREN.mal_id])
         about.show_message("Nothing was [found].")
         world.mal.responds.set()
-        await answered(pilot)
+        await answered(pilot, about)
         app.titles_changed.publish(None)
         await pilot.pause()
         assert lines(app) == ["Nothing was [found]."]
@@ -387,7 +422,7 @@ async def test_it_fits_thirty_columns_and_five_lines(world):
     async with app.run_test(size=(30, 5)) as pilot:
         about = await open_about(pilot)
         about.show(replace(FRIEREN, title="Frieren: Beyond Journey's End Season 2"))
-        await until(pilot, lambda: about.max_scroll_y > 0)
+        await until(pilot, lambda: about.max_scroll_y > 4)  # only with the synopsis there
         assert about.show_vertical_scrollbar and about.scrollbar_size_vertical == 1
         assert about.max_scroll_x == 0
         for _ in range(20):

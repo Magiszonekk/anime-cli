@@ -65,6 +65,7 @@ class About(VerticalScroll, can_focus=False):
         self._text = Static(markup=False)
         self._title: Anime | MalTitle | None = None  # what is described, None also for a message
         self._problem: Exception | None = None  # why its description could not be loaded
+        self._changes = 0  # how often titles_changed has said that things may be different now
         self._asking: set[int] = set()  # the MAL ids of the requests that are running
         self._wait: Timer | None = None  # until the title has stayed long enough
 
@@ -149,7 +150,7 @@ class About(VerticalScroll, can_focus=False):
             hint = " Press a to change it." if isinstance(self._problem, InvalidClientId) else ""
             return printable(f"No description. {self._problem}{hint}")
         if self.app.backend.access is Access.NOTHING:
-            return "Descriptions need a Client ID that MyAnimeList accepts. Press a to enter one."
+            return "Descriptions need a MyAnimeList Client ID. Press a to enter one."
         return "Loading…"
 
     def _missing(self) -> Anime | None:
@@ -181,14 +182,14 @@ class About(VerticalScroll, can_focus=False):
         self._draw()  # another About may have loaded the title meanwhile
         anime = self._missing()
         # Not is_current: Textual says that also of the screen under the top one, however covered.
-        if anime is None or not (self.screen.is_active and self.is_on_screen):
+        if anime is None or not (self.is_on_screen and self.screen.is_active):
             return  # on_show() and _screen_changed() bring us back here
         self._asking.add(anime.mal_id)
         background.run(
             self,
             partial(self.app.backend.details, anime),
             partial(self._arrived, anime.mal_id),
-            partial(self._failed, anime.mal_id),
+            partial(self._failed, anime.mal_id, self._changes),
         )
 
     def _arrived(self, mal_id: int, details: Details | None) -> None:
@@ -199,16 +200,19 @@ class About(VerticalScroll, can_focus=False):
             self._draw()
             self._ask_soon()
 
-    def _failed(self, mal_id: int, error: Exception) -> None:
+    def _failed(self, mal_id: int, changes: int, error: Exception) -> None:
         self._asking.discard(mal_id)
         if self._describes(mal_id):
-            self._problem = error
+            # An error from before a change, say of the Client ID, is no reason not to ask again.
+            self._problem = error if changes == self._changes else None
             self._draw()
+            self._ask_soon()
 
     def _describes(self, mal_id: int) -> bool:
         return self._title is not None and _anime(self._title).mal_id == mal_id
 
     def _titles_changed(self, _: None) -> None:
+        self._changes += 1
         self._problem = None  # there may be a Client ID now, or a working connection
         self._catch_up()
 
