@@ -738,6 +738,23 @@ async def test_a_site_that_cannot_be_reached_is_said_and_r_tries_again(world):
         assert on(pilot.app) == 1
 
 
+async def test_r_finds_the_first_episode_of_a_title_that_had_none(world):
+    world.site.numbers = []
+    async with world.start().run_test(size=NARROW) as pilot:
+        pilot.app.open_title(FRIEREN)
+        await wait_for(pilot, "lists no episodes")
+        world.site.numbers = [1, 2]
+
+        await pilot.press("r")
+
+        await wait_for(pilot, "Part 2")
+        assert "lists no episodes" not in screen_text(pilot.app)
+        await until(pilot, lambda: pilot.app.screen.focused is not None)
+        await keys_are(pilot, ["enter Play", "d Dub", "i Info"])
+        await pilot.press("down")
+        assert on(pilot.app) == 2
+
+
 async def test_r_finds_a_new_episode_and_leaves_the_cursor(world):
     async with world.start().run_test(size=NARROW) as pilot:
         await opened(pilot)
