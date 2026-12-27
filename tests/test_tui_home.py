@@ -216,6 +216,10 @@ async def test_number_keys_tab_and_shift_tab_change_the_tab(world):
         assert tab(app) == "Unfinished"
         await pilot.press("tab")
         assert tab(app) == "New"
+        await pilot.press("slash")
+        assert focus(app) == "filter"
+        await pilot.press("tab")  # also from a filter
+        assert (tab(app), focus(app)) == ("Season", "list")
 
 
 @pytest.mark.parametrize("line", [0, 1])

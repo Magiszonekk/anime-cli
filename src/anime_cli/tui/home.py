@@ -150,8 +150,6 @@ class HomeScreen(Screen[None]):
         # Back from the account window: after a login the app may still be fetching the list.
         if self._access is not Access.ACCOUNT and self._list_missing():
             self.load_list()
-        self._pane.update()
-        self._pane.load_missing()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         if action == "step":
