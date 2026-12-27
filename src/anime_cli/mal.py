@@ -140,7 +140,7 @@ class MyAnimeList:
                 "fields": f"{TITLE_FIELDS},nsfw",
             },
         )
-        titles = [title for title in _each(items, _show) if title]
+        titles = _each(items, _show)
         return sorted(titles, key=lambda title: title.start_season != (year, name))
 
     def user_name(self) -> str:
@@ -234,14 +234,18 @@ def _reading() -> Iterator[None]:
         raise MalError(_UNEXPECTED) from error
 
 
-def _each[T](items: Iterable[Any], read: Callable[[Any], T]) -> list[T]:
-    """Read the entries of a list. One that cannot be read is left out, so that it does not cost
-    the user all the others. Raises if none of them can be read."""
+def _each[T](items: Iterable[Any], read: Callable[[Any], T | None]) -> list[T]:
+    """Read the entries of a list, ``read`` returns None for those that are not wanted.
+
+    One that cannot be read is left out too, so that it does not cost the user all the others.
+    Raises if something cannot be read and nothing is left.
+    """
     found: list[T] = []
     failure = None
     for item in items:
         try:
-            found.append(read(item))
+            if (one := read(item)) is not None:
+                found.append(one)
         except _ODD as error:
             failure = error
     if failure and not found:

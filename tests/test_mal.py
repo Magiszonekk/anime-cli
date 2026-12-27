@@ -331,9 +331,16 @@ def test_entry_that_cannot_be_read_is_left_out_of_a_season():
     assert [title.anime.title for title in mal.season(2026, "fall")] == ["Good"]
 
 
-def test_season_with_nothing_to_show_is_not_an_error():
+def test_season_of_which_no_show_can_be_read_is_an_error():
     broken = ODD_ENTRIES["a new airing status"]
     mal, _ = open_mal(page(broken, item(2, "Song", media_type="music")))
+
+    with pytest.raises(MalError, match="unexpected way"):  # not a season without shows
+        mal.season(2026, "fall")
+
+
+def test_season_without_shows_is_not_an_error():
+    mal, _ = open_mal(page(item(2, "Song", media_type="music")))
 
     assert mal.season(2026, "fall") == []
 
