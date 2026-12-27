@@ -330,6 +330,15 @@ async def test_unfinished_says_how_far_every_title_is(world):
         ]
 
 
+async def test_a_film_in_unfinished_has_no_episode_number(world):
+    stopped = replace(FRIEREN, provider_id="reze", title="Reze Arc", mal_id=57555, episode_count=1)
+    held = replace(FRIEREN, provider_id="back", title="Look Back", mal_id=58939, episode_count=1)
+    viewed(world, stopped, 1, 754)
+    on_list(world, on_mal(held, listed=watched("on_hold", 1, 2.0)))
+    async with running(world) as (_, app):
+        assert rows(app) == [["Reze Arc", "12:34"], ["Look Back", "on hold", "watched"]]
+
+
 async def test_new_lists_the_episodes_past_the_users_count(world):
     airing(world)
     async with running(world) as (pilot, app):

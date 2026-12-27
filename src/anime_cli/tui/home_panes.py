@@ -515,7 +515,8 @@ def _unfinished_row(title: Title) -> Row:
     return _row(
         _item(title),
         "on hold" if on_hold else "",
-        out_of(last.episode, title.episode_count) if last else "",
+        # A film has no episode number.
+        out_of(last.episode, title.episode_count) if last and title.episode_count != 1 else "",
         viewing(last) if last else "not started",
     )
 
