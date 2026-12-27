@@ -286,6 +286,33 @@ async def test_every_tab_keeps_its_cursor_and_filter_also_after_the_screen_of_a_
         assert (titles(app), focus(app)) == (["Frieren"], "list")
 
 
+async def test_every_tab_stays_scrolled_where_it_was_left(world):
+    on_list(
+        world,
+        *(
+            on_mal(
+                replace(FRIEREN, title=f"Title {number}", mal_id=1000 + number),
+                listed=watched(state, 1, 100.0 - number),
+            )
+            for number, state in enumerate(["watching", "plan_to_watch"] * 40)
+        ),
+    )
+    async with running(world) as (pilot, app):
+        for key in "14":
+            await pilot.press(key, "end", *["up"] * 8)
+        shown = {}
+        for key in "14":
+            await pilot.press(key)
+            await pilot.pause()
+            shown[key] = lines(app), cursor(app)
+
+        for key in [*"231", *"45", "escape", *"14"]:
+            await pilot.press(key)
+            await pilot.pause()
+            if key in shown:
+                assert (lines(app), cursor(app)) == shown[key]
+
+
 async def test_search_has_the_focus_in_its_field_until_there_are_results(world):
     async with running(world) as (pilot, app):
         await pilot.press("5")
