@@ -1069,6 +1069,25 @@ def drive(monkeypatch, app_class, keys):
     )
 
 
+def signal_during_run(monkeypatch, app_class):
+    """Let run() show nothing and get a SIGTERM. Returns a list for signals that got past it.
+
+    A test catches those with handlers of its own, and they end the program with a key.
+    """
+    original = app_class.run
+    missed = []
+
+    async def terminate(pilot):
+        signal.raise_signal(signal.SIGTERM)
+        if missed:  # or the test would never end
+            await pilot.press("q")
+
+    monkeypatch.setattr(
+        app_class, "run", lambda app: original(app, headless=True, auto_pilot=terminate)
+    )
+    return missed
+
+
 def test_run_closes_the_player_and_the_backend_which_closes_the_provider(ending, monkeypatch):
     drive(monkeypatch, tui.AnimeApp, ["q"])
 
@@ -1082,21 +1101,11 @@ def test_run_closes_the_player_and_the_backend_which_closes_the_provider(ending,
 
 def test_run_puts_the_signal_handlers_back_and_leaves_no_alarm(ending, monkeypatch):
     """What runs after it, like a renewal of the login, may take longer than the alarm."""
-    missed = []
+    missed = signal_during_run(monkeypatch, tui.AnimeApp)
 
     def before(signum, frame):
         missed.append(signum)
 
-    original = tui.AnimeApp.run
-
-    async def terminate(pilot):
-        signal.raise_signal(signal.SIGTERM)
-        if missed:  # or the test would never end
-            await pilot.press("q")
-
-    monkeypatch.setattr(
-        tui.AnimeApp, "run", lambda app: original(app, headless=True, auto_pilot=terminate)
-    )
     replaced = {each: signal.signal(each, before) for each in (signal.SIGTERM, signal.SIGHUP)}
     try:
         status = tui.run(None)
@@ -1107,6 +1116,28 @@ def test_run_puts_the_signal_handlers_back_and_leaves_no_alarm(ending, monkeypat
     finally:
         for signum, handler in replaced.items():
             signal.signal(signum, handler)
+
+
+def test_a_signal_that_arrives_while_one_is_handled_does_nothing(ending, monkeypatch):
+    """A closed window can send two, and the Event that stops the player cannot take that."""
+    stops = []
+
+    def let_go(self):
+        stops.append(self)
+        if len(stops) == 1:
+            signal.raise_signal(signal.SIGHUP)  # it can come at any moment
+
+    monkeypatch.setattr(Playback, "let_go", let_go)
+    missed = signal_during_run(monkeypatch, tui.AnimeApp)
+    replaced = signal.signal(signal.SIGHUP, lambda *_: missed.append("SIGHUP"))
+    term = signal.signal(signal.SIGTERM, lambda signum, frame: missed.append(signum))
+    try:
+        assert tui.run(None) == 0
+
+        assert (len(stops), missed) == (1, [])
+    finally:
+        signal.signal(signal.SIGHUP, replaced)
+        signal.signal(signal.SIGTERM, term)
 
 
 def test_run_cleans_up_after_a_crash_and_returns_1(ending, monkeypatch, capsys):

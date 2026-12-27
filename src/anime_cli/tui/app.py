@@ -464,7 +464,15 @@ def run(history: History) -> int:
 def _ended_by_signals(app: AnimeApp) -> Iterator[None]:
     """Let SIGTERM, and the SIGHUP of a closed terminal window, end the program like q does."""
 
+    signalled = False
+
     def leave(signum: int, frame: object) -> None:
+        nonlocal signalled
+        # A closed window can send SIGHUP twice. The second one must not interrupt the first
+        # while it sets an Event, it would wait for itself for ever.
+        if signalled:
+            return
+        signalled = True
         # A terminal that takes no more output blocks the interface for good.
         signal.alarm(SIGNAL_TIMEOUT)
         app.playback.let_go()  # at once, also while the interface is stuck
