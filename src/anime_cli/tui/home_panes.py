@@ -146,8 +146,10 @@ class NewPane(Pane):
         listed = {t.mal.anime.mal_id: t for t in self.app.backend.titles() if t.mal}
         rows = []
         for title, episodes in self._found.found:
-            now = listed.get(title.mal.anime.mal_id, title)
-            seen = max(now.status.watched if now.status else 0, now.watched_up_to)
+            now = listed.get(title.mal.anime.mal_id)
+            if now is None or now.status.state is not ListState.WATCHING:
+                continue  # dropped, put on hold or taken off since it was found
+            seen = max(now.status.watched, now.watched_up_to)
             if left := [episode for episode in episodes if episode.number > seen]:
                 rows.append(_new_row(replace(title, audio=now.audio), left))
         return rows

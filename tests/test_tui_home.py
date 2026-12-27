@@ -538,6 +538,21 @@ async def test_a_show_that_cannot_be_checked_again_keeps_its_row(world):
         assert ["The Apothecary Diaries", "episodes 2 to 3"] in rows(app)
 
 
+@pytest.mark.parametrize("state", ["dropped", "on_hold", "completed", None])
+async def test_new_offers_only_what_is_still_being_watched(world, state):
+    airing(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "Apothecary")
+        world.site.titles.remove(FRIEREN)  # so it cannot be checked, then or ever again
+        if state is None:  # taken off the list
+            del world.mal.listed[APOTHECARY.mal_id]
+        else:
+            world.mal.listed[APOTHECARY.mal_id] = on_mal(APOTHECARY, listed=watched(state, 1, 9.0))
+        await pilot.press("r")
+        await until(pilot, lambda: titles(app) == ["Frieren"])
+
+
 async def test_an_old_failure_of_new_does_not_outlast_the_account(world):
     airing(world)
     async with running(world) as (pilot, app):
