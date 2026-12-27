@@ -37,7 +37,7 @@ MIN_OPENING = 14  # cells for the server and quality, however long the title is
 class Playing:
     """What is being played, or looked up to be played."""
 
-    anime: Anime
+    anime: Anime  # as the video site knows it, or as asked for while the title is looked up
     episode: Episode | None = None  # None while the title is being looked up
     stream: Stream | None = None  # None while its streams are being looked up
     position: float | None = None  # None until there is a picture
