@@ -1,15 +1,30 @@
 """What the screens need from the rest of the program. Nothing in here knows about Textual."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from datetime import date
 from enum import Enum, auto
+from threading import Lock
+from typing import Any, Self
 
-from anime_cli.history import History
-from anime_cli.library import Title
-from anime_cli.mal import Details, MalTitle
+from anime_cli.credentials import load_client_id
+from anime_cli.history import History, Progress
+from anime_cli.library import Title, combine, find_new_episodes
+from anime_cli.login import open_account
+from anime_cli.mal import (
+    Details,
+    InvalidClientId,
+    ListStatus,
+    LoginRequired,
+    MalError,
+    MalTitle,
+    MyAnimeList,
+)
 from anime_cli.models import Anime, Audio, Episode
 from anime_cli.providers import Provider
 from anime_cli.session import Session
+from anime_cli.tracker import Tracker
 
 
 class Access(Enum):
@@ -26,6 +41,59 @@ class NewEpisodes:
     unchecked: list[str]  # why some titles could not be checked, each reason once
 
 
+class _Connection:
+    """The Client ID and the login that are in use, with all that was learned through them.
+
+    A new one replaces it as a whole, so what a running request brings back for the old one
+    is never seen.
+    """
+
+    def __init__(self) -> None:
+        self.public: MyAnimeList | None = None  # needs only the Client ID, None without one
+        self.account: MyAnimeList | None = None
+        self.client_id_refused = False
+        self.user_name: str | None = None
+        self.listed: list[MalTitle] = []  # the user's list as last fetched
+        self.loading = Lock()  # one load at a time, so that an older list cannot arrive last
+
+    @classmethod
+    def saved(cls) -> Self:
+        """Open what is saved now. This only reads local files."""
+        connection = cls()
+        if client_id := load_client_id():
+            connection.public = MyAnimeList(client_id)
+            with suppress(LoginRequired):  # there is no login that can be read
+                connection.account = open_account(client_id)
+        return connection
+
+    def close(self) -> None:
+        for client in (self.public, self.account):
+            if client is not None:
+                client.close()
+
+
+class _Session(Session):
+    """A session that stays in step with its Backend after reconnect() and close()."""
+
+    def __init__(self, backend: "Backend", *args: Any) -> None:
+        self._backend = backend
+        self._opened_with = backend._connection
+        super().__init__(*args)
+
+    @property
+    def listed(self) -> ListStatus | None:
+        """What the list said when the title was opened, gone along with that account."""
+        return self._listed if self._opened_with is self._backend._connection else None
+
+    @listed.setter
+    def listed(self, status: ListStatus | None) -> None:
+        self._listed = status
+
+    def play(self, *args: Any, **kwargs: Any) -> Progress | None:
+        with self._backend._working():  # so that close() leaves the connections alone
+            return super().play(*args, **kwargs)
+
+
 class Backend:
     """Loads and remembers what the screens show. Can be used from several threads at once.
 
@@ -35,59 +103,171 @@ class Backend:
 
     def __init__(self, history: History, provider: Provider, report: Callable[[str], None]) -> None:
         """``report`` gets news about MyAnimeList for the user and can be called from any thread."""
-        raise NotImplementedError
+        self._history = history
+        self._provider = provider
+        self._connection = _Connection.saved()
+        self._tracker = Tracker(
+            history,
+            self._connection.account,
+            lambda message: report(message.strip()),  # the commands indent some of them
+        )
+        self._seasons: dict[tuple[int, str], list[MalTitle]] = {}
+        self._details: dict[int, Details] = {}
+        self._replaced: list[_Connection] = []  # closed at the end, requests can still use them
+        # One item for each call that is using the network. Appending is atomic, += 1 is not.
+        self._running: list[None] = []
+        self._changing = Lock()  # for reconnect() and close(), never held during a request
 
     @property
     def access(self) -> Access:
         """What can be used now. A login that MyAnimeList no longer accepts does not count."""
-        raise NotImplementedError
+        return self._access(self._connection)
 
     @property
     def user_name(self) -> str | None:
         """The name of the account, None until load_list() has run."""
-        raise NotImplementedError
+        return self._connection.user_name
 
     def reconnect(self) -> None:
         """Start using the Client ID and the login that are saved now, after one has changed."""
-        raise NotImplementedError
+        with self._changing:
+            connection = _Connection.saved()
+            # The tracker goes first: who sees the new connection must not send to the old account.
+            self._tracker.switch(connection.account)
+            self._replaced.append(self._connection)
+            self._connection = connection
 
     def titles(self) -> list[Title]:
         """Return the user's titles, the latest activity first. Does not block.
 
         They come from the local history and, after load_list(), from MyAnimeList.
         """
-        raise NotImplementedError
+        return combine(self._history.entries(), self._connection.listed)
 
     def load_list(self) -> None:
         """Send progress that is still unsent, then fetch the user's list again. Blocks.
 
         Does nothing without an account.
         """
-        raise NotImplementedError
+        with self._working():
+            connection = self._connection
+            if self._access(connection) is Access.ACCOUNT:
+                self._load(connection)
 
     def new_episodes(self) -> NewEpisodes:
-        """Look for new episodes of the shows the user is watching. Blocks. Needs an account."""
-        raise NotImplementedError
+        """Look for new episodes of the shows the user is watching. Blocks. Needs an account.
+
+        It loads the list first, like load_list().
+        """
+        with self._working():
+            while True:  # starts over if the user logs out or in meanwhile
+                connection = self._connection
+                if self._access(connection) is not Access.ACCOUNT:
+                    raise LoginRequired("This needs your MyAnimeList account.")
+                self._load(connection)
+                if connection is not self._connection:
+                    continue
+                today = date.today()
+                titles = combine(self._history.entries(), connection.listed)
+                followed = [title for title in titles if title.is_followed(today)]
+                found, errors = find_new_episodes(self._provider, followed)
+                if connection is self._connection:
+                    reasons = dict.fromkeys(str(error) for error in errors)
+                    return NewEpisodes(found, list(reasons))
 
     def season(self, year: int, name: str, refresh: bool = False) -> list[MalTitle]:
         """Return the shows of a season. Blocks, unless it is already loaded. Needs a Client ID."""
-        raise NotImplementedError
+        if refresh or (year, name) not in self._seasons:
+            with self._working(), self._public() as mal:
+                self._seasons[year, name] = mal.season(year, name)
+        return list(self._seasons[year, name])
 
     def search(self, query: str) -> list[Anime]:
         """Search the video site. Blocks."""
-        raise NotImplementedError
+        with self._working():
+            return self._provider.search(query)
 
     def details(self, anime: Anime) -> Details | None:
         """Return what MyAnimeList says about a title. Blocks, unless it is already loaded.
 
         None means that there is nothing to ask for: no Client ID, or a title without a MAL id.
         """
-        raise NotImplementedError
+        if anime.mal_id is None:
+            return None
+        if anime.mal_id not in self._details:
+            if self.access is Access.NOTHING:
+                return None
+            with self._working(), self._public() as mal:
+                self._details[anime.mal_id] = mal.details(anime.mal_id)
+        return self._details[anime.mal_id]
 
     def open(self, anime: Anime, audio: Audio, max_height: int | None = None) -> Session:
         """Find a title on the video site and load its episodes. Blocks."""
-        raise NotImplementedError
+        with self._working():
+            return _Session(
+                self, self._provider, self._history, self._tracker, anime, audio, max_height
+            )
 
     def close(self) -> None:
-        """Release network connections."""
-        raise NotImplementedError
+        """Release network connections. Never waits: what is still in use stays open."""
+        with self._changing:
+            self._tracker.switch(None)  # what is watched from now on waits in the history
+            self._replaced.append(self._connection)
+            self._connection = _Connection()
+            # Closing under a running request would break it with an error that nothing
+            # expects, and the end of the program closes everything anyway.
+            if self._running:
+                return
+            for connection in self._replaced:
+                connection.close()
+            self._provider.close()
+
+    @contextmanager
+    def _working(self) -> Iterator[None]:
+        self._running.append(None)
+        try:
+            yield
+        finally:
+            self._running.pop()
+
+    def _access(self, connection: _Connection) -> Access:
+        refusal = self._tracker.refusal  # what sending or asking about one title has found out
+        if (
+            connection.public is None
+            or connection.client_id_refused
+            or isinstance(refusal, InvalidClientId)
+        ):
+            return Access.NOTHING
+        if connection.account is None or isinstance(refusal, LoginRequired):
+            return Access.PUBLIC
+        return Access.ACCOUNT
+
+    def _load(self, connection: _Connection) -> None:
+        """Send what is unsent, then fetch the list of this connection's account."""
+        with connection.loading:
+            self._tracker.send()
+            if connection is not self._connection:
+                return  # logged out or in meanwhile
+            try:
+                if connection.user_name is None:
+                    connection.user_name = connection.account.user_name()
+                connection.listed = connection.account.my_list()
+            except MalError as error:
+                if isinstance(error, LoginRequired):
+                    self._tracker.note_refusal(connection.account, error)
+                elif isinstance(error, InvalidClientId):
+                    connection.client_id_refused = True
+                if connection is self._connection:  # nobody waits for news about an old one
+                    raise
+
+    @contextmanager
+    def _public(self) -> Iterator[MyAnimeList]:
+        """MyAnimeList for what only needs the Client ID."""
+        connection = self._connection
+        if connection.public is None:
+            raise MalError("This needs a MyAnimeList Client ID.")
+        try:
+            yield connection.public
+        except InvalidClientId:
+            connection.client_id_refused = True
+            raise
