@@ -167,6 +167,12 @@ def described(app):
     return str(app.screen.query_one(About).query_one(Static).render())
 
 
+def footer(app):
+    """The keys that the footer shows, from the left."""
+    shown = (key for key in app.screen.query(FooterKey) if key.region.area)
+    return sorted(shown, key=lambda key: key.region.x)
+
+
 def toasts(app):
     return [str(toast.render()) for toast in app.screen.query(Toast)]
 
@@ -823,22 +829,52 @@ async def test_shift_j_and_k_scroll_the_description_if_there_is_one(world, size,
         assert app.screen.query_one(About).scrolled == scrolled
 
 
-async def test_escape_returns_from_the_results_to_the_field_and_never_quits(world):
+async def test_escape_goes_from_the_results_to_the_field_and_then_out_of_the_search(world):
     async with running(world) as (pilot, app):
+        await pilot.press("4")
         await search(pilot, "frieren")
         await shows(pilot, "4 ep.")
         await pilot.press("slash", "f", "enter", "escape")  # ends the filter first
         assert (focus(app), "/ f" in screen_text(app)) == ("list", False)
         await pilot.press("escape")
-        assert focus(app) == "field"
-        await pilot.press("escape", "escape")
         assert (tab(app), focus(app)) == ("Search", "field")
-        for _ in range(4):  # the other tabs
-            await pilot.press("tab", "escape", "escape")
-            assert focus(app) == "list"
+        await pilot.press("escape")
+        assert (tab(app), focus(app)) == ("Lists", "list")
 
+        for key in "1234":  # on the other tabs it does nothing, and it never quits
+            await pilot.press(key, "escape", "escape")
+            assert focus(app) == "list"
         assert app.is_running
         assert len(app.screen_stack) == 1
+
+
+@pytest.mark.parametrize(
+    ("way_in", "before"),
+    [(["5"], "Unfinished"), (["2", "5"], "New"), (["4", "tab"], "Lists"), (["3", "5"], "Season")],
+)
+async def test_escape_in_the_search_field_goes_back_to_the_tab_before(world, way_in, before):
+    async with running(world) as (pilot, app):
+        await pilot.press(*way_in)
+        column = screen_text(app).splitlines()[0].index("Search")
+        await pilot.click(TabBar, offset=(column, 0))  # on the tab that is shown already
+        await pilot.press("escape")
+
+        assert (tab(app), focus(app)) == (before, "list")
+
+
+async def test_the_footer_of_the_search_field_names_the_way_out(world):
+    viewed(world, FRIEREN, 1, 754)
+    async with running(world) as (pilot, app):
+        await pilot.press("p")
+        await world.viewer.video()
+        await pilot.press("5")
+
+        def keys():
+            return [(key.key, key.description) for key in footer(app)]
+
+        await until(
+            pilot, lambda: keys() == [("enter", "Search"), ("escape", "Back")], "the footer"
+        )
 
 
 # When there is nothing to show
@@ -1047,11 +1083,7 @@ async def test_the_footer_fits_80_columns(world):
         await world.viewer.video()
         await pilot.press("slash", "f", "enter")
 
-        def keys():
-            shown = (key for key in app.screen.query(FooterKey) if key.region.area)
-            return sorted(shown, key=lambda key: key.region.x)
-
         wanted = ["enter", "slash", "escape", "p", "r", "x", "a", "question_mark"]
-        await until(pilot, lambda: [key.key for key in keys()] == wanted, "the footer")
-        assert all(one.region.right <= other.region.x for one, other in pairwise(keys()))
-        assert keys()[-1].region.right <= 80
+        await until(pilot, lambda: [key.key for key in footer(app)] == wanted, "the footer")
+        assert all(one.region.right <= other.region.x for one, other in pairwise(footer(app)))
+        assert footer(app)[-1].region.right <= 80

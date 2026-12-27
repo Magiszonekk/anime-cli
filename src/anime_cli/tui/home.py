@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 class _SearchField(Input):
     BINDINGS = [
         Binding("enter", "submit", "Search", key_display="enter"),
+        Binding("escape", "screen.leave_search", "Back"),
         Binding("down", "screen.to_results", "Go to the results", show=False),
     ]
 
@@ -111,6 +112,7 @@ class HomeScreen(Screen[None]):
         self._search = SearchPane(self)
         self._panes = (self._unfinished, self._new, self._season, self._lists, self._search)
         self._pane: Pane = self._unfinished  # the tab that is shown
+        self._before_search: Pane = self._unfinished  # where esc in the search field goes back to
         self._playing: Anime | None = None  # what the lists mark
         self._field = _SearchField(
             placeholder="Search for a title", compact=True, select_on_focus=False, id="search"
@@ -241,6 +243,9 @@ class HomeScreen(Screen[None]):
     def action_scroll_about(self, direction: int) -> None:
         self._about.scroll_text(direction)
 
+    def action_leave_search(self) -> None:
+        self._show_tab(self._before_search)
+
     def action_to_field(self) -> None:
         self.set_focus(self._field)
         self._field.select_all()  # most likely the next search is for something else
@@ -279,6 +284,8 @@ class HomeScreen(Screen[None]):
     # Showing
 
     def _show_tab(self, pane: Pane) -> None:
+        if pane is self._search and self._pane is not self._search:
+            self._before_search = self._pane
         self._pane = pane
         self.query_one(TabBar).active = self._panes.index(pane)
         for each in self._panes:
