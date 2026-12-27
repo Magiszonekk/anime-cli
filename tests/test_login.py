@@ -1,5 +1,6 @@
 """The whole login against a local stand-in for MyAnimeList."""
 
+import fcntl
 import json
 import os
 import shlex
@@ -1607,6 +1608,9 @@ def test_lock_file_that_root_has_made_does_not_stop_a_login(site, monkeypatch):
     with open_account() as account:
         assert account.user_name() == "tester"
     assert saved_token()["refresh"] == "refresh-2"
+    lock = token_path().with_name("mal-token.renewal.lock")  # which root's runs use too
+    with login._locked(login._RENEWAL_LOCK), opening(lock) as file, pytest.raises(BlockingIOError):
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 @pytest.mark.parametrize("failing", [1, 2])
@@ -1702,3 +1706,32 @@ def test_no_request_waits_forever_for_whoever_holds_the_renewal(site, monkeypatc
         assert site.asked_to_renew.wait(2)
         with login._locked(login._RENEWAL_LOCK):
             pass
+
+
+def test_lock_file_that_cannot_even_be_read_does_not_stop_a_login(site, monkeypatch):
+    """With a umask like 077 a run with sudo leaves lock files that only root can open."""
+    opening = Path.open
+    theirs = [token_path().with_name(name) for name in ("mal-token.lock", "mal-token.renewal.lock")]
+
+    def open_as_another_user(path, *args, **kwargs):
+        if path in theirs:
+            raise PermissionError(13, "Permission denied")
+        return opening(path, *args, **kwargs)
+
+    save_token(renew_in=-1)
+    for path in theirs:
+        path.touch()
+    monkeypatch.setattr(Path, "open", open_as_another_user)
+
+    log_out()
+    assert not is_logged_in()
+    log_in_as(site, "tester")
+    save_token(access="access-1", refresh="refresh-1", renew_in=-1)
+    site.issued = 1
+    with open_account() as account:
+        assert account.user_name() == "tester"
+    assert saved_token()["refresh"] == "refresh-2"
+    with login._locked(login._RENEWAL_LOCK):  # which all programs of this user share
+        own = token_path().with_name(f"mal-token.renewal.lock.{os.getuid()}")
+        with own.open() as file, pytest.raises(BlockingIOError):
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)

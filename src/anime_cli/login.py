@@ -369,7 +369,12 @@ def _open_lock(path: Path) -> IO[str]:
     except PermissionError:
         if not path.exists():
             raise  # it is the directory that cannot be written to
-        return path.open()  # a run with sudo has left it to root, reading is enough to lock it
+    # A run with sudo has left it to root.
+    try:
+        return path.open()  # reading is enough to lock it
+    except PermissionError:
+        # Not even that, so the programs of this user meet at a file of their own.
+        return path.with_name(f"{path.name}.{os.getuid()}").open("a")
 
 
 @dataclass(frozen=True, slots=True)
