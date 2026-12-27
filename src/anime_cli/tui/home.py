@@ -183,7 +183,8 @@ class HomeScreen(Screen[None]):
             self.list_loading = True
             self._unfinished.update()
             self._lists.update()
-        elif any(title.status for title in backend.titles()):  # still shown from before
+        # An outdated connection is no reason to complain, the load takes over what was saved.
+        elif not backend.outdated and any(title.status for title in backend.titles()):
             self.app.notify(lost_access(backend.access), severity="error")
         self.app.load_list()
 

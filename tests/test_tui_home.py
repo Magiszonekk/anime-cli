@@ -672,6 +672,55 @@ async def test_new_does_not_say_there_is_nothing_while_the_list_is_fetched_anew(
         await until(pilot, lambda: titles(app) == ["Frieren", "The Apothecary Diaries"])
 
 
+def following_changes_elsewhere(app):
+    """Let loads take over what another program has saved, as Backend does."""
+
+    def following(load):
+        def follow():
+            if app.backend.outdated:
+                app.backend.reconnect()
+            return load()
+
+        return follow
+
+    for name in ("load_list", "new_episodes"):
+        setattr(app.backend, name, following(getattr(app.backend, name)))
+
+
+@pytest.mark.parametrize("key", ["1", "2", "4"])
+async def test_r_takes_over_a_login_from_another_terminal_without_complaining(world, key):
+    airing(world)
+    async with running(world) as (pilot, app):
+        following_changes_elsewhere(app)
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        world.mal.error = LoginRequired()
+        await pilot.press("r")
+        await until(pilot, lambda: toasts(app))  # the login is over
+
+        world.mal.error = None
+        world.client_id = "another"  # `anime login` has saved something new
+        app.clear_notifications()
+        await pilot.press(key, "r")
+        await until(pilot, lambda: app._list_job is None and app.backend.user_name)
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        assert not [toast for toast in toasts(app) if "log in" in toast]
+
+
+async def test_r_on_the_season_takes_over_a_client_id_from_another_terminal(world):
+    seasons(world)
+    world.client_id = None
+    async with running(world) as (pilot, app):
+        following_changes_elsewhere(app)
+        await pilot.press("3")
+        await shows(pilot, "need a valid MyAnimeList Client ID")
+        world.client_id = "id"  # `anime season` has asked for it in another terminal
+        await pilot.press("r")
+
+        await shows(pilot, "8.91")
+
+
 async def test_an_old_failure_of_new_does_not_outlast_the_account(world):
     airing(world)
     async with running(world) as (pilot, app):

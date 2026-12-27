@@ -186,7 +186,9 @@ class NewPane(Pane):
 
     def reload(self) -> None:
         if self._job is None:
-            if self.app.backend.access is Access.ACCOUNT:
+            backend = self.app.backend
+            # new_episodes() takes over what another program has saved, see Backend.outdated.
+            if backend.access is Access.ACCOUNT or backend.outdated:
                 self._error = None
                 self._job = background.run(
                     self.screen, self.app.backend.new_episodes, self._loaded, self._failed
@@ -278,6 +280,11 @@ class SeasonPane(Pane):
             self.update()
 
     def reload(self) -> None:
+        backend = self.app.backend
+        # season() does not take over a Client ID that another program has saved. Only asked
+        # without one: a renewal of the login counts as a change too, and empties the lists.
+        if backend.access is Access.NOTHING and backend.outdated:
+            self.app.account_changed()
         self._turn()
         self._stop_delay()
         if self.app.backend.access is Access.NOTHING and self.rows():
