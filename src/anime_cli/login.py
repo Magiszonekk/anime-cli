@@ -388,11 +388,13 @@ class Login(httpx.Auth):
 
     def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
         self._follow()
+        # A renewal may take longer than this request may, somebody can be waiting to watch.
+        patience = request.extensions.get("timeout", {}).get("read")
         issued_before = self._issued
         unrenewed, failure = None, None  # the token that a renewal was tried for, and why not
         if time.time() >= self._token.renew_at:
             unrenewed = self._token
-            failure = self._renew(unrenewed)  # if it fails, the old token may still work
+            failure = self._renew(unrenewed, patience=patience)  # if it fails, the old may work
         # More than one other token may have to be tried: what somebody else has saved can be
         # out of date too, and then it has to be renewed like our own.
         for more in (2, 1, 0):  # how often it can still be sent again
@@ -413,7 +415,7 @@ class Login(httpx.Auth):
                 continue
             if token != unrenewed:
                 brand_new = token is self._issued and token is not issued_before
-                failure = self._renew(token, brand_new)
+                failure = self._renew(token, brand_new, patience)
             if failure:
                 raise failure  # the 401 would read as the end of the login, an outage is not
 
@@ -430,15 +432,21 @@ class Login(httpx.Auth):
                 self._in_use = (saved, self._in_use[1] + 1)
                 self._in_file = saved
 
-    def _renew(self, old: _Token, brand_new: bool = False) -> MalError | None:
+    def _renew(
+        self, old: _Token, brand_new: bool = False, patience: float | None = None
+    ) -> MalError | None:
         """Get another token than ``old``. Returns None, or why there is none to be had.
 
         A request that finds a renewal running waits for it and shares what comes of it.
         ``brand_new`` says that ``old`` was renewed for the very request that it was refused to.
+        It waits ``patience`` seconds at most. The renewal goes on then, and is saved.
         """
-        # In a thread of its own: Ctrl+C ends the request that waits for it, not the renewal.
+        # In a thread of its own: neither that limit nor Ctrl+C may end the renewal.
         job = DaemonPool(1).submit(self._renew_in_turn, old, self._attempts, brand_new)
-        return job.result()
+        try:
+            return job.result(patience)
+        except TimeoutError:
+            raise MalError("Could not reach MyAnimeList: timed out.") from None
 
     def _renew_in_turn(self, old: _Token, attempts: int, brand_new: bool) -> MalError | None:
         """_renew() once no other thread and no other program is renewing."""

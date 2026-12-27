@@ -137,6 +137,10 @@ class Site(ThreadingHTTPServer):
         self.asked = []  # how the requests for the list were signed
         self.others = set()  # other signatures that are good, of other accounts
 
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exception(), ConnectionError):  # some programs do not wait
+            super().handle_error(request, client_address)
+
 
 @pytest.fixture(autouse=True)
 def site(tmp_path, monkeypatch):
@@ -1277,3 +1281,24 @@ def test_nothing_is_asked_for_that_could_not_be_saved_any_more(site, monkeypatch
     with open_account() as account, pytest.raises(MalError, match="ending"):
         account.user_name()
     assert site.renewals == []
+
+
+@pytest.mark.parametrize("token", [{"renew_in": -1}, {"access": "revoked"}])
+def test_request_waits_for_a_renewal_no_longer_than_for_its_own_answer(site, token):
+    site.issued = 1
+    save_token(**token)
+    site.renews.clear()
+    with open_account(timeout=0.3) as account:
+        began = time.monotonic()
+        with pytest.raises(MalError, match="Could not reach MyAnimeList: timed out") as caught:
+            account.user_name()
+        assert time.monotonic() - began < 3
+        assert caught.type is MalError
+        assert site.asked_to_renew.wait(5)
+        site.renews.set()
+        with login._locked(login._RENEWAL_LOCK):  # the renewal has gone on, and has ended
+            pass
+
+        assert saved_token()["refresh"] == "refresh-2"
+        assert account.user_name() == "tester"
+    assert site.renewals == ["refresh-1"]
