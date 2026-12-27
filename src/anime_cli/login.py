@@ -78,7 +78,7 @@ def open_account(client_id: str | None = None) -> MyAnimeList:
     Without a Client ID it uses the saved one, and asks for it in the terminal if there is none.
     """
     if (token := _Token.saved()) is None:
-        raise LoginRequired("This needs your MyAnimeList account. Log in: anime login")
+        raise LoginRequired("This needs your MyAnimeList account.")
     client_id = client_id or get_client_id()
     return MyAnimeList(client_id, Login(client_id, token))
 

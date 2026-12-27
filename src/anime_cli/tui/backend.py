@@ -41,6 +41,15 @@ class NewEpisodes:
     unchecked: list[str]  # why some titles could not be checked, each reason once
 
 
+def explain(error: Exception) -> str:
+    """Say what is wrong, and which key helps where the account window can mend it."""
+    if isinstance(error, LoginRequired):
+        return f"{error} Press a to {'do it' if error.expired else 'log in'}."
+    if isinstance(error, InvalidClientId):
+        return f"{error} Press a to enter another one."
+    return str(error)
+
+
 class _Connection:
     """The Client ID and the login that are in use, with all that was learned through them.
 
@@ -98,7 +107,7 @@ class Backend:
     """Loads and remembers what the screens show. Can be used from several threads at once.
 
     Methods that block use the network, so the interface has to call them outside its own thread.
-    They raise MalError and ProviderError, with messages that can be shown to the user.
+    They raise MalError and ProviderError, and explain() turns those into words for the user.
     """
 
     def __init__(self, history: History, provider: Provider, report: Callable[[str], None]) -> None:
@@ -110,6 +119,7 @@ class Backend:
             history,
             self._connection.account,
             lambda message: report(message.strip()),  # the commands indent some of them
+            describe=explain,
         )
         self._seasons: dict[tuple[int, str], list[MalTitle]] = {}
         self._details: dict[int, Details] = {}

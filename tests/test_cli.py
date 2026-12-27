@@ -526,6 +526,14 @@ def test_other_lists_come_from_mal(menu, mal, capsys):
     assert "This list is empty" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("command", [["new"], ["sync"], ["list", "planned"]])
+def test_commands_that_need_an_account_say_how_to_log_in(mal, capsys, command):
+    assert main(command) == 1
+    assert capsys.readouterr().err == (
+        "anime: This needs your MyAnimeList account. Log in: anime login\n"
+    )
+
+
 def test_a_login_that_ran_out_names_the_command(viewer, mal, capsys):
     mal.logged_in = True
     mal.error = LoginRequired()

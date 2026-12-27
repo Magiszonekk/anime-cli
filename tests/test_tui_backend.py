@@ -22,7 +22,7 @@ from anime_cli.mal import (
 from anime_cli.models import Anime, Audio, Episode, Stream
 from anime_cli.providers import Provider, ProviderUnavailable
 from anime_cli.tui import backend as backend_module
-from anime_cli.tui.backend import Access, Backend
+from anime_cli.tui.backend import Access, Backend, explain
 
 LENGTH = 1440.0
 FRIEREN = Anime("site", "frieren", "Frieren", mal_id=52991, episode_count=4)
@@ -140,7 +140,7 @@ class Saved:
 
     def open_account(self, client_id):
         if self.account is None:
-            raise LoginRequired("This needs your MyAnimeList account. Log in: anime login")
+            raise LoginRequired("This needs your MyAnimeList account.")
         return self.account
 
 
@@ -293,12 +293,12 @@ def test_a_login_refused_by_the_list_is_not_used_again(saved, start, history, ne
 
 def test_a_login_refused_while_opening_a_title_counts_too(saved, start, news):
     saved.account = FakeMal()
-    saved.account.errors["progress"] = LoginRequired("Log in again.")
+    saved.account.errors["progress"] = LoginRequired()
     backend = start()
 
     backend.open(FRIEREN, Audio.SUB)
     assert backend.access is Access.PUBLIC
-    assert news == ["Log in again."]
+    assert news == ["MyAnimeList wants you to log in again. Press a to do it."]
 
 
 def test_a_refused_client_id_leaves_nothing_until_reconnect(saved, start):
@@ -697,3 +697,16 @@ def test_calls_that_are_over_do_not_keep_connections_open(saved, start, site, mo
     backend.close()
 
     assert saved.account.closed and saved.public.closed and site.closed
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (LoginRequired(), "MyAnimeList wants you to log in again. Press a to do it."),
+        (LoginRequired("This needs your account."), "This needs your account. Press a to log in."),
+        (InvalidClientId("It is refused."), "It is refused. Press a to enter another one."),
+        (MalError("Unreachable."), "Unreachable."),
+    ],
+)
+def test_errors_that_the_account_window_can_mend_name_its_key(error, said):
+    assert explain(error) == said

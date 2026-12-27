@@ -19,7 +19,7 @@ from anime_cli.player import PlayerError
 from anime_cli.providers import ProviderError
 from anime_cli.session import Session, episode_suffix
 from anime_cli.text import clock, printable
-from anime_cli.tui.backend import Backend
+from anime_cli.tui.backend import Backend, explain
 from anime_cli.tui.settings import Settings
 
 if TYPE_CHECKING:
@@ -190,7 +190,7 @@ class Playback:
             return  # it was only looked up, and nobody waits for it any more
         self._clear(request)
         # A message can quote a site or mpv, which must not be able to drive the terminal.
-        message = "\n".join(printable(line) for line in str(error).splitlines())
+        message = "\n".join(printable(line) for line in explain(error).splitlines())
         self._app.notify(message, severity="error", markup=False)
 
     def _crash(self, error: Exception) -> None:

@@ -65,8 +65,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _explain(error: Exception) -> str:
     """What is wrong, and which command helps where one does."""
-    if isinstance(error, LoginRequired) and error.expired:
-        return f"{str(error).removesuffix('.')}: anime login"
+    if isinstance(error, LoginRequired):
+        if error.expired:
+            return f"{str(error).removesuffix('.')}: anime login"
+        return f"{error} Log in: anime login"
     if isinstance(error, TitleNotFound):
         return f"{error} To look for it yourself: anime search <title>"
     return str(error)

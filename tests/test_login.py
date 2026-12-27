@@ -277,7 +277,7 @@ def test_account_needs_a_login(content):
     if content is not None:
         write_private(token_path(), content)
 
-    with pytest.raises(LoginRequired, match="anime login"):
+    with pytest.raises(LoginRequired, match=r"needs your MyAnimeList account\.$"):
         open_account()
 
 

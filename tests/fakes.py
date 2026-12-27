@@ -280,7 +280,7 @@ class FakeMal:
 
     def open_account(self, client_id=None):
         if not self.logged_in:
-            raise LoginRequired("This needs your MyAnimeList account. Log in: anime login")
+            raise LoginRequired("This needs your MyAnimeList account.")
         return self
 
     def user_name(self):

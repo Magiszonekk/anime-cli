@@ -18,6 +18,7 @@ from anime_cli.history import HistoryError
 from anime_cli.mal import MalError
 from anime_cli.player import PlayerError
 from anime_cli.providers import ProviderError
+from anime_cli.tui.backend import explain
 
 # Something outside the program went wrong, and the message says what, for the user.
 USER_ERRORS = (HistoryError, MalError, PlayerError, ProviderError)
@@ -81,7 +82,7 @@ def run[T](
         if not wanted():
             return
         if failed is None:
-            app.notify(str(error), severity="error", markup=False)
+            app.notify(explain(error), severity="error", markup=False)
         else:
             failed(error)
 
