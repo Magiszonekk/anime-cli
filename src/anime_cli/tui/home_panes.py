@@ -1,0 +1,496 @@
+"""The five tabs of the main screen: what each shows and how it gets it.
+
+A pane owns the list of its tab and keeps what it has loaded. update() shows all that is known
+now, so it can be called after any change, and the cursor stays on its title.
+"""
+
+from collections.abc import Hashable, Sequence
+from dataclasses import dataclass, replace
+from datetime import date
+from functools import partial
+from typing import TYPE_CHECKING
+
+from textual.timer import Timer
+
+from anime_cli.describe import episode_range, out_of, season_name, viewing
+from anime_cli.library import Title
+from anime_cli.mal import Airing, InvalidClientId, ListState, LoginRequired, MalTitle, season_at
+from anime_cli.models import Anime, Audio, Episode
+from anime_cli.tui import background
+from anime_cli.tui.backend import Access, NewEpisodes
+from anime_cli.tui.browser import Browser, Row, Tone
+from anime_cli.tui.playback import same_title
+
+if TYPE_CHECKING:
+    from anime_cli.tui.app import AnimeApp
+    from anime_cli.tui.home import HomeScreen
+
+SEASON_DELAY = 0.3  # seconds a season has to stay before it is asked for
+_ACCESS_ERRORS = (InvalidClientId, LoginRequired)  # a new Client ID or login can mend these
+LISTS = (
+    (ListState.PLANNED, "Planned"),
+    (ListState.COMPLETED, "Completed"),
+    (ListState.DROPPED, "Dropped"),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Item:
+    """What a row stands for."""
+
+    anime: Anime
+    mal: MalTitle | None = None  # None where only the video site knows about it
+    audio: Audio | None = None  # None where the row says nothing about it
+
+
+class Pane:
+    """One tab of the main screen."""
+
+    name: str  # in the line of tabs
+
+    def __init__(self, screen: "HomeScreen") -> None:
+        self.screen = screen
+        self.browser = Browser()
+
+    @property
+    def app(self) -> "AnimeApp":
+        return self.screen.app
+
+    @property
+    def loading(self) -> bool:
+        """Whether fresher rows are on their way."""
+        return False
+
+    def rows(self) -> list[Row]:
+        raise NotImplementedError
+
+    def why_empty(self) -> str:
+        """Say why there are no rows and which key helps."""
+        raise NotImplementedError
+
+    def update(self) -> None:
+        playing = self.app.playback.playing
+        rows = self.rows()
+        if playing is not None:
+            rows = [_marked(row, playing.anime) for row in rows]
+        if rows:
+            self.browser.show_rows(rows)
+            if self.loading:
+                self.browser.show_loading()
+        elif self.loading:
+            self.browser.show_message("")  # what was there is not what is coming
+            self.browser.show_loading()
+        else:
+            self.browser.show_message(self.why_empty())
+        self.screen.updated(self)
+
+    def load_missing(self) -> None:
+        """Fetch what has to be there now that the tab is shown."""
+
+    def reload(self) -> None:
+        raise NotImplementedError
+
+    def titles_changed(self) -> None:
+        """The user's titles or the access to MyAnimeList may be different now."""
+        self.update()
+
+    def choices(self) -> tuple[list[str], int] | None:
+        """What is offered under the tabs, and which of it is shown."""
+        return None
+
+    def step(self, step: int) -> None:
+        """Show a neighbour of what choices() has chosen."""
+
+
+class UnfinishedPane(Pane):
+    name = "Unfinished"
+
+    @property
+    def loading(self) -> bool:
+        return self.screen.list_loading
+
+    def rows(self) -> list[Row]:
+        titles = self.app.backend.titles()
+        return [_unfinished_row(title) for title in titles if title.is_unfinished]
+
+    def why_empty(self) -> str:
+        backend = self.app.backend
+        if backend.access is Access.ACCOUNT and backend.user_name is None:
+            return "Your MyAnimeList list could not be loaded. r tries again."
+        return "Nothing to continue. 5 searches, 3 shows the season."
+
+    def reload(self) -> None:
+        self.screen.load_list()
+
+
+class NewPane(Pane):
+    name = "New"
+
+    def __init__(self, screen: "HomeScreen") -> None:
+        super().__init__(screen)
+        self._found: NewEpisodes | None = None  # None until it is loaded
+        self._user: str | None = None  # whose list it is about
+        self._error: Exception | None = None
+        self._job: background.Job | None = None
+
+    @property
+    def loading(self) -> bool:
+        return self._job is not None
+
+    def rows(self) -> list[Row]:
+        if self._found is None:
+            return []
+        titles = {_key(title.anime): title for title in self.app.backend.titles()}
+        rows = []
+        for title, episodes in self._found.found:
+            now = titles.get(_key(title.anime), title)
+            seen = max(now.status.watched if now.status else 0, now.watched_up_to)
+            if left := [episode for episode in episodes if episode.number > seen]:
+                rows.append(_new_row(replace(title, audio=now.audio), left))
+        return rows
+
+    def why_empty(self) -> str:
+        if self._error is not None:
+            return _why(self._error)
+        if self.app.backend.access is not Access.ACCOUNT:
+            return "New episodes come from your MyAnimeList list. Press a to log in."
+        if self._found is None:
+            return ""  # it is asked for when the tab is opened
+        if self._found.unchecked:
+            return "No new episodes, but not all shows could be checked. r tries again."
+        return "No new episodes of the shows you are watching. r looks again."
+
+    def load_missing(self) -> None:
+        if self._found is None and self._error is None:
+            self.reload()
+
+    def reload(self) -> None:
+        if self.app.backend.access is not Access.ACCOUNT:
+            self._forget()
+        elif self._job is None:
+            self._error = None
+            self._job = background.run(
+                self.screen, self.app.backend.new_episodes, self._loaded, self._failed
+            )
+        self.update()
+
+    def titles_changed(self) -> None:
+        backend = self.app.backend
+        if backend.access is not Access.ACCOUNT:
+            self._forget()
+        elif self._found is not None and backend.user_name != self._user:
+            self._forget()  # it was about somebody else
+        elif isinstance(self._error, _ACCESS_ERRORS):
+            self._error = None  # there is another login now
+        self.update()
+
+    def _forget(self) -> None:
+        if self._job is not None:
+            self._job.cancel()
+        self._job = self._found = self._error = None
+
+    def _loaded(self, found: NewEpisodes) -> None:
+        self._job = None
+        self._found = found
+        self._user = self.app.backend.user_name
+        if found.unchecked:
+            self.app.notify(
+                "\n".join(found.unchecked),
+                title="Not all shows could be checked",
+                severity="warning",
+            )
+        self.screen.titles_loaded()  # looking for episodes has fetched the list too
+
+    def _failed(self, error: Exception) -> None:
+        self._job = None
+        if self.rows() and not isinstance(error, _ACCESS_ERRORS):
+            self.app.notify(str(error), severity="error")
+        else:
+            self._found, self._error = None, error
+        self.update()
+
+
+class SeasonPane(Pane):
+    name = "Season"
+
+    def __init__(self, screen: "HomeScreen", today: date) -> None:
+        super().__init__(screen)
+        self._today = today
+        self._offset = 0  # seasons from the current one
+        self._known: dict[tuple[int, str], list[MalTitle]] = {}
+        self._jobs: dict[tuple[int, str], background.Job] = {}
+        self._error: Exception | None = None  # about the season that is shown
+        self._delay: Timer | None = None  # runs while the user goes through the seasons
+
+    @property
+    def season(self) -> tuple[int, str]:
+        return season_at(self._today, self._offset)
+
+    @property
+    def loading(self) -> bool:
+        return self.season in self._jobs or self._delay is not None
+
+    def rows(self) -> list[Row]:
+        season = self.season
+        return [_season_row(title, season) for title in self._known.get(season, ())]
+
+    def why_empty(self) -> str:
+        if self._error is not None:
+            return _why(self._error)
+        if self.season in self._known:
+            name = season_name(*self.season)
+            return f"No shows are listed for {name}. ← → show other seasons."
+        if self.app.backend.access is Access.NOTHING:
+            return "Seasons come from MyAnimeList, which needs a Client ID. Press a to enter one."
+        return ""  # it is asked for when the tab is opened
+
+    def load_missing(self) -> None:
+        if self.season not in self._known and self._error is None and self._delay is None:
+            self._load()
+
+    def reload(self) -> None:
+        self._stop_delay()
+        self._load(refresh=True)
+
+    def titles_changed(self) -> None:
+        refused = isinstance(self._error, _ACCESS_ERRORS)
+        if refused and self.app.backend.access is not Access.NOTHING:
+            self._error = None  # there is another Client ID now
+        self.update()
+
+    def choices(self) -> tuple[list[str], int]:
+        around = (season_at(self._today, self._offset + step) for step in (-1, 0, 1))
+        return [season_name(*season) for season in around], 1
+
+    def step(self, step: int) -> None:
+        self._offset += step
+        self._error = None
+        self._stop_delay()
+        missing = self.season not in self._known and self.season not in self._jobs
+        if missing and self.app.backend.access is not Access.NOTHING:
+            self._delay = self.screen.set_timer(SEASON_DELAY, self._delay_over)
+        self.browser.show_message("")  # another season starts at its top
+        self.update()
+
+    def _delay_over(self) -> None:
+        self._delay = None
+        self._load()
+
+    def _stop_delay(self) -> None:
+        if self._delay is not None:
+            self._delay.stop()
+            self._delay = None
+
+    def _load(self, refresh: bool = False) -> None:
+        season = self.season
+        if season not in self._jobs and self.app.backend.access is not Access.NOTHING:
+            self._error = None
+            self._jobs[season] = background.run(
+                self.screen,
+                partial(self.app.backend.season, *season, refresh),
+                partial(self._loaded, season),
+                partial(self._failed, season),
+            )
+        self.update()
+
+    def _loaded(self, season: tuple[int, str], titles: list[MalTitle]) -> None:
+        del self._jobs[season]
+        self._known[season] = titles
+        if season == self.season:
+            self._error = None
+            self.update()
+
+    def _failed(self, season: tuple[int, str], error: Exception) -> None:
+        del self._jobs[season]
+        if season != self.season:
+            return  # nobody is waiting for it any more
+        if self._known.get(season):
+            self.app.notify(str(error), severity="error")
+        else:
+            self._error = error
+        self.update()
+
+
+class ListsPane(Pane):
+    name = "Lists"
+
+    def __init__(self, screen: "HomeScreen") -> None:
+        super().__init__(screen)
+        self._chosen = 0  # in LISTS
+
+    @property
+    def loading(self) -> bool:
+        return self.screen.list_loading
+
+    def rows(self) -> list[Row]:
+        state = LISTS[self._chosen][0]
+        return [
+            _list_row(title)
+            for title in self.app.backend.titles()
+            if title.status and title.status.state is state
+        ]
+
+    def why_empty(self) -> str:
+        backend = self.app.backend
+        if not any(title.status for title in backend.titles()):
+            if backend.access is not Access.ACCOUNT:
+                return "Your lists are on MyAnimeList. Press a to log in."
+            if backend.user_name is None:
+                return "Your MyAnimeList list could not be loaded. r tries again."
+            return "Nothing from your MyAnimeList list. r loads it again."
+        return f"Nothing on your {LISTS[self._chosen][1]} list. ← → show the other lists."
+
+    def reload(self) -> None:
+        self.screen.load_list()
+
+    def choices(self) -> tuple[list[str], int]:
+        return [name for _, name in LISTS], self._chosen
+
+    def step(self, step: int) -> None:
+        self._chosen = (self._chosen + step) % len(LISTS)
+        self.browser.show_message("")  # another list starts at its top
+        self.update()
+
+
+class SearchPane(Pane):
+    name = "Search"
+
+    def __init__(self, screen: "HomeScreen") -> None:
+        super().__init__(screen)
+        self.results: list[Anime] | None = None  # None until a search has ended
+        self.error: Exception | None = None
+        self._query = ""
+        self._job: background.Job | None = None
+
+    @property
+    def loading(self) -> bool:
+        return self._job is not None
+
+    def rows(self) -> list[Row]:
+        return [_search_row(anime) for anime in self.results or ()]
+
+    def why_empty(self) -> str:
+        if self.error is not None:
+            key = "enter" if self.screen.typing else "r"
+            return f"{self.error} {key} tries again."
+        if self.results is None:
+            return "Type a title and press enter."
+        return f'Nothing found for "{self._query}". Type another title and press enter.'
+
+    def search(self, query: str) -> None:
+        self._query = query
+        self.results = None
+        self.browser.show_message("")  # the new results start at their top
+        self._search()
+
+    def reload(self) -> None:
+        if self._query and self._job is None:
+            self._search()
+
+    def _search(self) -> None:
+        if self._job is not None:
+            self._job.cancel()
+        self.error = None
+        self._job = background.run(
+            self.screen,
+            partial(self.app.backend.search, self._query),
+            self._found,
+            self._failed,
+        )
+        self.update()
+
+    def _found(self, results: list[Anime]) -> None:
+        self._job = None
+        self.results = results
+        self.update()
+        if not results:
+            self.screen.nothing_found()
+
+    def _failed(self, error: Exception) -> None:
+        self._job = None
+        if self.results:
+            self.app.notify(str(error), severity="error")
+        else:
+            self.error = error
+        self.update()
+
+
+def _why(error: Exception) -> str:
+    """Say what went wrong with MyAnimeList and which key helps."""
+    if isinstance(error, LoginRequired):
+        return "MyAnimeList wants you to log in. Press a to do that."
+    if isinstance(error, InvalidClientId):
+        return f"{error} Press a to enter another one."
+    return f"{error} r tries again."
+
+
+def _key(anime: Anime) -> Hashable:
+    """What stays the same for a title when it is loaded again, see playback.same_title."""
+    if anime.mal_id is not None:
+        return "mal", anime.mal_id
+    if anime.anilist_id is not None:
+        return "anilist", anime.anilist_id
+    return anime.provider, anime.provider_id
+
+
+def _marked(row: Row, playing: Anime) -> Row:
+    if not same_title(row.value.anime, playing):
+        return row
+    return replace(row, cells=(*row.cells[:-1], "playing"), tone=Tone.ACCENT)
+
+
+def _row(item: Item, *cells: str) -> Row:
+    anime = item.anime
+    names = anime.alt_titles
+    if item.mal is not None:  # the history keeps only one name
+        names += (item.mal.anime.title, *item.mal.anime.alt_titles)
+    keywords = tuple(name for name in dict.fromkeys(names) if name != anime.title)
+    return Row(_key(anime), anime.title, cells=cells, keywords=keywords, value=item)
+
+
+def _item(title: Title) -> Item:
+    return Item(title.anime, title.mal, title.audio)
+
+
+def _count(anime: Anime) -> str:
+    return f"{anime.episode_count} ep." if anime.episode_count else ""
+
+
+def _mal_cells(
+    title: MalTitle, season: tuple[int, str] | None = None
+) -> tuple[str, str, str, str, str]:
+    """Kind, year, episodes, when it airs and score. The year is for ``season`` lists only."""
+    anime = title.anime
+    year = ""
+    if season and anime.year and title.start_season != season:
+        year = str(anime.year)
+    when = {Airing.NOW: "airing", Airing.UPCOMING: title.start_date or "no date yet"}
+    score = f"{title.score:.2f}" if title.score else ""
+    return anime.kind or "", year, _count(anime), when.get(title.airing, ""), score
+
+
+def _unfinished_row(title: Title) -> Row:
+    last = title.last
+    on_hold = title.status is not None and title.status.state is ListState.ON_HOLD
+    return _row(
+        _item(title),
+        "on hold" if on_hold else "",
+        out_of(last.episode, title.episode_count) if last else "",
+        viewing(last) if last else "not started",
+    )
+
+
+def _new_row(title: Title, episodes: Sequence[Episode]) -> Row:
+    return _row(_item(title), episode_range(episodes))
+
+
+def _season_row(title: MalTitle, season: tuple[int, str]) -> Row:
+    return _row(Item(title.anime, title), *_mal_cells(title, season))
+
+
+def _list_row(title: Title) -> Row:
+    return _row(_item(title), *_mal_cells(title.mal))
+
+
+def _search_row(anime: Anime) -> Row:
+    return _row(Item(anime), anime.kind or "", str(anime.year or ""), _count(anime))
