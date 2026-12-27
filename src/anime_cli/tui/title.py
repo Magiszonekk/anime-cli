@@ -43,9 +43,7 @@ class TitleScreen(Screen[None]):
     """
 
     app: "AnimeApp"
-    # The screen focuses the list itself, and only while it is shown. Left to Textual, the hidden
-    # list could get the focus when a window above closes.
-    AUTO_FOCUS = ""
+    AUTO_FOCUS = ""  # Textual would also focus the list while it is not shown
     BINDINGS = [
         # Of two bindings for one key, check_action leaves the one that applies.
         Binding("d", "audio('dub')", "Dub"),
@@ -112,6 +110,7 @@ class TitleScreen(Screen[None]):
         self._describing: background.Job | None = None
         self._marked: float | None = None  # the episode whose row says "playing"
         self._before: dict[float, Progress | None] = {}  # what each had when it began to play
+        self._covered = False  # whether something is shown instead of the list
         # Kept here, because news can still arrive while the screen is being closed.
         self._listed = Static(id="listed", markup=False)
         self._facts = Static(id="facts", markup=False)
@@ -139,6 +138,7 @@ class TitleScreen(Screen[None]):
         self.app.titles_changed.subscribe(self, self._titles_changed)
         self.app.playback.changed.subscribe(self, self._playback_changed)
         self.app.playback.ended.subscribe(self, self._episode_ended)
+        self._browser.focus()
         self._load(self.audio)
         self._describe()
 
@@ -147,8 +147,8 @@ class TitleScreen(Screen[None]):
 
     def on_descendant_focus(self) -> None:
         # Textual moves the focus a little later than asked, and gives it back by itself when the
-        # terminal window is selected again. Neither must leave it on the list while it is hidden.
-        if self._hides_episodes():
+        # terminal window is selected again. Neither must leave it on a list that is not shown.
+        if self._covered:
             self.set_focus(None)
 
     def on_browser_selected(self, event: Browser.Selected) -> None:
@@ -287,17 +287,18 @@ class TitleScreen(Screen[None]):
             return describe_upcoming(self._details.title)
         return printable(str(self._error))
 
-    def _hides_episodes(self) -> bool:
-        return self.has_class("-info") or self.has_class("-empty")
-
     def _arrange(self) -> None:
         """Make the focus and the footer suit what is shown now."""
         if self.has_class("-wide"):
             self.remove_class("-info")
-        if self._hides_episodes():
+        covered = self.has_class("-info") or self.has_class("-empty")
+        if covered:
             self.set_focus(None)
-        elif self.focused is None:
+        elif self._covered:
+            # Only now. At other times the focus is missing because the terminal window is not
+            # selected, and Textual puts it back where it was, maybe into the filter.
             self._browser.focus()
+        self._covered = covered
         self.refresh_bindings()
 
     # The header and the description

@@ -650,6 +650,22 @@ async def test_a_list_that_is_gone_does_not_get_the_focus_back(world):
         assert screen.focused is None
 
 
+async def test_news_in_an_unselected_window_leaves_the_focus_in_the_filter(world):
+    async with world.start().run_test(size=NARROW) as pilot:
+        await opened(pilot)
+        screen = pilot.app.screen
+        await pilot.press("slash", "3")
+        filter_input = screen.focused
+        pilot.app.post_message(events.AppBlur())  # the user looks at another window
+        await until(pilot, lambda: screen.focused is None)
+
+        pilot.app.titles_changed.publish(None)
+        await pilot.pause()
+        pilot.app.post_message(events.AppFocus())
+
+        await until(pilot, lambda: screen.focused is filter_input)
+
+
 # Failures and refreshing
 
 
