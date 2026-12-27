@@ -271,6 +271,26 @@ async def test_a_screen_opened_while_a_title_loads_gets_it_too(world):
         await wait_for(pilot, SYNOPSIS)
 
 
+async def test_an_answer_that_came_after_its_screen_was_closed_is_not_lost(world):
+    world.mal.responds.clear()
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        below = await open_about(pilot)
+        above = await open_about(pilot)
+        others = set(threading.enumerate())
+        above.show(FRIEREN)
+        await until(pilot, lambda: world.mal.described == [FRIEREN.mal_id])
+        [job] = [each for each in set(threading.enumerate()) - others if each.name == "anime-job"]
+        await app.pop_screen()
+        world.mal.responds.set()
+        await until(pilot, lambda: not job.is_alive(), "the answer")
+
+        below.show(FRIEREN)
+        await pilot.pause()
+        assert SYNOPSIS in screen_text(app)
+        assert world.mal.described == [FRIEREN.mal_id]
+
+
 async def test_details_that_a_screen_has_loaded_are_not_asked_for(world):
     details = world.mal.details(FRIEREN.mal_id)
     world.mal.described.clear()

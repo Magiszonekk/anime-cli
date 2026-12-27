@@ -179,24 +179,24 @@ class About(VerticalScroll, can_focus=False):
 
     def _ask(self) -> None:
         self._wait = None
-        self._draw()  # another About may have loaded the title meanwhile
         anime = self._missing()
+        if anime is None:
+            self._draw()  # another About may have loaded the title meanwhile
+            return
         # Not is_current: Textual says that also of the screen under the top one, however covered.
-        if anime is None or not (self.is_on_screen and self.screen.is_active):
+        if not (self.is_on_screen and self.screen.is_active):
             return  # on_show() and _screen_changed() bring us back here
         self._asking.add(anime.mal_id)
         background.run(
             self,
-            partial(self.app.backend.details, anime),
+            partial(_load, self.app.backend, self._cache, anime),
             partial(self._arrived, anime.mal_id),
             partial(self._failed, anime.mal_id, self._changes),
         )
 
-    def _arrived(self, mal_id: int, details: Details | None) -> None:
+    def _arrived(self, mal_id: int, _: None) -> None:
         self._asking.discard(mal_id)
-        if details:  # None if the Client ID was taken away meanwhile
-            self._cache[mal_id] = details
-        if self._describes(mal_id):  # else it is kept for when the cursor comes back
+        if self._describes(mal_id):  # else it is there when the cursor comes back
             self._draw()
             self._ask_soon()
 
@@ -222,3 +222,9 @@ class About(VerticalScroll, can_focus=False):
 
 def _anime(title: Anime | MalTitle) -> Anime:
     return title.anime if isinstance(title, MalTitle) else title
+
+
+def _load(backend: Backend, known: dict[int, Details], anime: Anime) -> None:
+    """Run in a thread. The answer is kept also when nobody waits for it any more."""
+    if details := backend.details(anime):  # None if the Client ID was taken away meanwhile
+        known[anime.mal_id] = details
