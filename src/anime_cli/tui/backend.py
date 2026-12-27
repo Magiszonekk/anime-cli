@@ -9,7 +9,7 @@ from threading import Lock
 from typing import Any, Self
 
 from anime_cli.credentials import load_client_id
-from anime_cli.history import History, Progress
+from anime_cli.history import Entry, History, HistoryError, Progress
 from anime_cli.library import Title, combine, find_new_episodes
 from anime_cli.login import open_account, saved_login
 from anime_cli.mal import (
@@ -101,6 +101,13 @@ class _Session(Session):
         self._backend = backend
         self._opened_with = backend._connection
         super().__init__(*args)
+        # This raises HistoryError: knowing nothing, `p` would start an episode watched long ago.
+        self._progress = super().progress()
+
+    def progress(self) -> dict[float, Progress]:
+        """Never raises, the screens ask in their own thread."""
+        self._progress = self._backend._read_history(super().progress, self._progress)
+        return self._progress
 
     @property
     def listed(self) -> ListStatus | None:
@@ -129,12 +136,20 @@ class Backend:
     """Loads and remembers what the screens show. Can be used from several threads at once.
 
     Methods that block use the network, so the interface has to call them outside its own thread.
-    They raise MalError and ProviderError, and explain() turns those into words for the user.
+    They raise MalError, ProviderError and HistoryError, and explain() turns those into words for
+    the user.
     """
 
     def __init__(self, history: History, provider: Provider, report: Callable[[str], None]) -> None:
-        """``report`` gets news about MyAnimeList for the user and can be called from any thread."""
+        """``report`` gets news for the user and can be called from any thread.
+
+        The calling thread is taken for the one of the interface, see History.keep_responsive().
+        """
+        history.keep_responsive()
         self._history = history
+        self._report = report
+        self._entries: list[Entry] = []  # the history as it was last read
+        self._unreadable = False  # that has been reported
         self._provider = provider
         self._connection = _Connection.saved()
         self._tracker = Tracker(
@@ -178,11 +193,12 @@ class Backend:
             self._connection = connection
 
     def titles(self) -> list[Title]:
-        """Return the user's titles, the latest activity first. Does not block.
+        """Return the user's titles, the latest activity first. Does not block and never raises.
 
         They come from the local history and, after load_list(), from MyAnimeList.
         """
-        return combine(self._history.entries(), self._connection.listed)
+        self._entries = self._read_history(self._history.entries, self._entries)
+        return combine(self._entries, self._connection.listed)
 
     def load_list(self) -> None:
         """Send progress that is still unsent, then fetch the user's list again. Blocks.
@@ -273,6 +289,18 @@ class Backend:
             yield
         finally:
             self._running.pop()
+
+    def _read_history[T](self, read: Callable[[], T], last: T) -> T:
+        """Return what ``read`` brings, or ``last`` while the history cannot be read."""
+        try:
+            value = read()
+        except HistoryError as error:
+            if not self._unreadable:
+                self._unreadable = True
+                self._report(str(error))
+            return last
+        self._unreadable = False
+        return value
 
     def _access(self, connection: _Connection) -> Access:
         refusal = self._tracker.refusal  # what sending or asking about one title has found out

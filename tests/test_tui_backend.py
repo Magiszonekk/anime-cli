@@ -8,7 +8,7 @@ from threading import Event, Thread
 import pytest
 
 from anime_cli import player
-from anime_cli.history import History
+from anime_cli.history import History, HistoryError
 from anime_cli.mal import (
     Airing,
     Details,
@@ -550,6 +550,66 @@ def test_a_loaded_list_ends_the_pause_after_a_failure(saved, start):
     backend.open(BLEACH, Audio.SUB)
 
     assert saved.account.count("progress") == 2
+
+
+class Unreadable:
+    """Stands in for a method of History while the file cannot be read."""
+
+    def __call__(self, *args):
+        raise HistoryError("Cannot use the watch history: database is locked.")
+
+
+def test_screens_get_what_was_read_last_while_the_history_cannot_be_read(
+    start, history, news, monkeypatch
+):
+    history.record(FRIEREN, 1, 600, LENGTH)
+    backend = start()
+    session = backend.open(FRIEREN, Audio.SUB)
+    before = backend.titles()
+
+    with monkeypatch.context() as broken:
+        broken.setattr(history, "entries", Unreadable())
+        broken.setattr(history, "progress", Unreadable())
+        assert backend.titles() == before
+        assert session.progress()[1].position == 600
+        assert session.up_next().number == 1
+        assert news == ["Cannot use the watch history: database is locked."]
+
+    history.record(FRIEREN, 1, 700, LENGTH)
+    assert backend.titles()[0].last.position == 700
+    assert session.progress()[1].position == 700
+    monkeypatch.setattr(history, "entries", Unreadable())
+    backend.titles()
+    assert len(news) == 2  # a new failure is new
+
+
+def test_a_title_is_not_opened_as_never_watched_when_the_history_cannot_be_read(
+    start, history, monkeypatch
+):
+    history.record(FRIEREN, 1, LENGTH, LENGTH)
+    backend = start()
+    monkeypatch.setattr(history, "progress", Unreadable())
+
+    with pytest.raises(HistoryError):
+        backend.open(FRIEREN, Audio.SUB)
+
+
+def test_the_list_is_loaded_although_the_history_cannot_be_written(
+    saved, start, history, news, monkeypatch
+):
+    history.record(FRIEREN, 1, LENGTH, LENGTH)
+    saved.account = account_with(watching(BLEACH, 7))
+    backend = start()
+    monkeypatch.setattr(history, "mark_sent", Unreadable())
+
+    backend.load_list()
+
+    listed = {title.anime.mal_id for title in backend.titles() if title.mal}
+    assert listed == {BLEACH.mal_id, FRIEREN.mal_id}
+    assert news == [
+        "MyAnimeList: Frieren, 1 of 4",
+        "Cannot use the watch history: database is locked.",
+    ]
 
 
 def test_a_season_is_loaded_once_unless_refreshed(saved, start):

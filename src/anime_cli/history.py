@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread, current_thread
 from typing import Self
 
 from platformdirs import user_data_path
@@ -15,6 +15,9 @@ from anime_cli.models import Anime, Audio
 
 WATCHED_SHARE = 0.85  # an episode counts as watched from this point on
 MIN_POSITION = 30.0  # seconds; starting an episode for less than this leaves no trace
+# Seconds that the thread of an interface waits for a file that another program has locked,
+# see History.keep_responsive(). All other threads wait as long as SQLite does by itself.
+READ_TIMEOUT = 0.5
 
 # Each script raises the schema version by one. Never edit a script that has been released.
 MIGRATIONS = (
@@ -89,13 +92,17 @@ class Entry:
 
 
 class History:
-    """Can be used from any thread."""
+    """Can be used from any thread. A file that cannot be used raises HistoryError."""
 
     def __init__(self, path: Path | None = None) -> None:
         path = path or user_data_path("anime-cli", appauthor=False) / "history.db"
         # One connection for all threads. Every method holds the lock from its first statement
         # to its last row, so that nothing runs inside the transaction of another thread.
         self._lock = Lock()
+        # And one for the interface, so that it never waits behind a thread that is saving.
+        self._reading_lock = Lock()
+        self._interface: Thread | None = None  # set by keep_responsive()
+        self._blocked = False  # its latest reading gave up waiting, the next does not wait
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             self._db = sqlite3.connect(path, autocommit=True, check_same_thread=False)
@@ -106,8 +113,17 @@ class History:
             except sqlite3.Error:
                 self._db.close()
                 raise
+            self._reader = sqlite3.connect(path, autocommit=True, check_same_thread=False)
+            self._reader.row_factory = sqlite3.Row
         except (OSError, sqlite3.Error) as error:
             raise HistoryError(f"Cannot open the watch history at {path}: {error}") from error
+
+    def keep_responsive(self) -> None:
+        """Never keep the calling thread waiting long, it is the one of an interface.
+
+        What it reads with entries() and progress() then raises HistoryError soon instead.
+        """
+        self._interface = current_thread()
 
     def record(
         self,
@@ -119,8 +135,8 @@ class History:
     ) -> None:
         """Remember how far a viewing got. Meant to be called repeatedly during playback."""
         finished = is_finished(position, duration)
-        with self._lock, self._transaction():
-            anime_id = self._find(anime)
+        with self._using(), self._transaction():
+            anime_id = self._find(self._db, anime)
             if position < MIN_POSITION and not self._is_interrupted(anime_id, episode):
                 return
             anime_id = self._save_anime(anime_id, anime, audio)
@@ -144,32 +160,33 @@ class History:
 
     def unsent(self) -> list[tuple[Anime, float]]:
         """Return the finished episodes that MyAnimeList does not know, the highest per title."""
-        with self._lock:
+        with self._using():
             rows = self._db.execute(
                 "SELECT * FROM anime WHERE unsent IS NOT NULL ORDER BY id"
             ).fetchall()
         return [(_anime(row), row["unsent"]) for row in rows]
 
     def mark_sent(self, anime: Anime, episode: float) -> None:
-        with self._lock:
+        with self._using():
             self._db.execute(
                 "UPDATE anime SET unsent = NULL WHERE id = ? AND unsent <= ?",
-                (self._find(anime), episode),
+                (self._find(self._db, anime), episode),
             )
 
     def progress(self, anime: Anime) -> dict[float, Progress]:
         """Return the progress of every started episode, keyed by episode number."""
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT * FROM progress WHERE anime_id = ? ORDER BY episode", (self._find(anime),)
+        with self._reading() as db:
+            rows = db.execute(
+                "SELECT * FROM progress WHERE anime_id = ? ORDER BY episode",
+                (self._find(db, anime),),
             ).fetchall()
         return {row["episode"]: _progress(row) for row in rows}
 
     def entries(self) -> list[Entry]:
         """Return every title with its latest progress, most recent first."""
         # With exactly one max() SQLite takes the bare progress columns from that same row.
-        with self._lock:
-            rows = self._db.execute(
+        with self._reading() as db:
+            rows = db.execute(
                 """
                 SELECT anime.*, episode, position, duration, watched,
                        max(updated_at) AS updated_at,
@@ -191,8 +208,10 @@ class History:
         return sorted(entries, key=lambda entry: entry.last.updated_at, reverse=True)
 
     def close(self) -> None:
-        with self._lock:
+        with self._using():
             self._db.close()
+        with self._reading_lock:
+            self._reader.close()
 
     def __enter__(self) -> Self:
         return self
@@ -200,7 +219,30 @@ class History:
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
-    def _find(self, anime: Anime) -> int | None:
+    @contextmanager
+    def _using(self) -> Iterator[None]:
+        """Keep other threads off the connection while a method works with it."""
+        with self._lock, _reporting():
+            yield
+
+    @contextmanager
+    def _reading(self) -> Iterator[sqlite3.Connection]:
+        """Give the connection that the calling thread reads with."""
+        if current_thread() is not self._interface:
+            with self._using():
+                yield self._db
+            return
+        with self._reading_lock, _reporting():
+            wait = 0.0 if self._blocked else READ_TIMEOUT
+            self._reader.execute(f"PRAGMA busy_timeout = {int(wait * 1000)}")
+            try:
+                yield self._reader
+            except sqlite3.OperationalError:
+                self._blocked = True  # one wait for a lock that lasts, not one for each reading
+                raise
+            self._blocked = False
+
+    def _find(self, db: sqlite3.Connection, anime: Anime) -> int | None:
         """Return the row describing the same title, even if it came from another source."""
         # A weaker identifier only counts when the stronger ones do not contradict it.
         conditions = (
@@ -211,9 +253,7 @@ class History:
             " AND (anilist_id IS NULL OR :anilist_id IS NULL)",
         )
         for condition in conditions:
-            row = self._db.execute(
-                f"SELECT id FROM anime WHERE {condition}", asdict(anime)
-            ).fetchone()
+            row = db.execute(f"SELECT id FROM anime WHERE {condition}", asdict(anime)).fetchone()
             if row is not None:
                 return row["id"]
         return None
@@ -267,6 +307,15 @@ class History:
             if self._db.in_transaction:
                 self._db.execute("ROLLBACK")
             raise
+
+
+@contextmanager
+def _reporting() -> Iterator[None]:
+    """Turn what SQLite raises into the error that the rest of the program knows."""
+    try:
+        yield
+    except sqlite3.Error as error:
+        raise HistoryError(f"Cannot use the watch history: {error}.") from error
 
 
 def _anime(row: sqlite3.Row) -> Anime:

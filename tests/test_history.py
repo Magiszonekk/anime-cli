@@ -1,4 +1,5 @@
 import sqlite3
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
@@ -322,9 +323,117 @@ def test_a_write_that_could_not_be_saved_does_not_block_later_ones(tmp_path, mon
         history.record(FRIEREN, 1, 600, LENGTH)
         other.execute("BEGIN")
         other.execute("SELECT * FROM anime").fetchall()  # another program is reading
-        with pytest.raises(sqlite3.OperationalError, match="locked"):
+        with pytest.raises(HistoryError, match="locked"):
             history.record(FRIEREN, 1, 700, LENGTH)
         other.execute("COMMIT")
         history.record(FRIEREN, 1, 800, LENGTH)
 
         assert history.progress(FRIEREN)[1].position == 800
+
+
+@pytest.fixture
+def locked(tmp_path, monkeypatch):
+    """A history that another program has locked, and that program's connection."""
+    monkeypatch.setattr(sqlite3, "connect", partial(sqlite3.connect, timeout=0))
+    path = tmp_path / "history.db"
+    with History(path) as history, closing(sqlite3.connect(path, autocommit=True)) as other:
+        history.record(FRIEREN, 1, 600, LENGTH)
+        other.execute("BEGIN EXCLUSIVE")
+        yield history, other
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        lambda history: history.record(FRIEREN, 1, 700, LENGTH),
+        lambda history: history.progress(FRIEREN),
+        lambda history: history.entries(),
+        lambda history: history.unsent(),
+        lambda history: history.mark_sent(FRIEREN, 1),
+    ],
+    ids=["record", "progress", "entries", "unsent", "mark_sent"],
+)
+def test_every_method_reports_a_history_that_cannot_be_used(locked, use):
+    history, _ = locked
+
+    with pytest.raises(HistoryError, match=r"Cannot use the watch history: .*locked"):
+        use(history)
+
+
+def test_a_full_disk_is_reported_and_leaves_the_history_usable(history):
+    history.record(FRIEREN, 1, 600, LENGTH)
+    pages = history._db.execute("PRAGMA page_count").fetchone()[0]
+    history._db.execute(f"PRAGMA max_page_count = {pages}")  # nothing more fits
+
+    with pytest.raises(HistoryError, match="full"):
+        for number in range(2, 500):
+            history.record(FRIEREN, number, 600, LENGTH)
+
+    history._db.execute("PRAGMA max_page_count = 100000")
+    history.record(FRIEREN, 500, 600, LENGTH)
+    assert history.progress(FRIEREN)[500].position == 600
+
+
+def test_an_interface_is_not_kept_waiting_for_a_locked_history(tmp_path):
+    path = tmp_path / "history.db"
+    with History(path) as history, closing(sqlite3.connect(path, autocommit=True)) as other:
+        history.record(FRIEREN, 1, 600, LENGTH)
+        history.keep_responsive()
+        other.execute("BEGIN EXCLUSIVE")
+
+        began = time.monotonic()
+        with pytest.raises(HistoryError):
+            history.entries()
+        assert time.monotonic() - began < 2
+        began = time.monotonic()
+        for _ in range(20):  # a screen reads more than once
+            with pytest.raises(HistoryError):
+                history.progress(FRIEREN)
+        assert time.monotonic() - began < 0.5
+
+        other.execute("ROLLBACK")
+        assert history.progress(FRIEREN)[1].position == 600
+
+
+def test_the_other_threads_wait_for_a_locked_history(tmp_path):
+    path = tmp_path / "history.db"
+    with (
+        History(path) as history,
+        closing(sqlite3.connect(path, autocommit=True, check_same_thread=False)) as other,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        history.record(FRIEREN, 1, 600, LENGTH)
+        history.keep_responsive()
+        other.execute("BEGIN EXCLUSIVE")
+        reading = pool.submit(history.progress, FRIEREN)
+
+        time.sleep(1.5)  # longer than the interface would wait
+        assert not reading.done()
+        other.execute("ROLLBACK")
+        assert reading.result(5)[1].position == 600
+
+
+def test_an_interface_does_not_wait_behind_a_thread_that_is_saving(tmp_path):
+    path = tmp_path / "history.db"
+    with (
+        History(path) as history,
+        closing(sqlite3.connect(path, autocommit=True)) as other,
+        ThreadPoolExecutor(1) as pool,
+    ):
+        history.record(FRIEREN, 1, 600, LENGTH)
+        history.keep_responsive()
+        other.execute("BEGIN IMMEDIATE")  # another program is writing
+        saving = Event()
+        history._db.set_trace_callback(lambda statement: saving.set())
+        saved = pool.submit(history.record, FRIEREN, 2, 600, LENGTH)
+        assert saving.wait(5)  # it has the lock of the history and waits for the file
+
+        began = time.monotonic()
+        assert list(history.progress(FRIEREN)) == [1]
+        assert len(history.entries()) == 1
+        assert time.monotonic() - began < 1
+        assert not saved.done()
+
+        other.execute("ROLLBACK")
+        saved.result(10)
+        assert list(history.progress(FRIEREN)) == [1, 2]

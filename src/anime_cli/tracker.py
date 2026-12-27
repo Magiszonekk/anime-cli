@@ -4,7 +4,7 @@ import time
 from collections.abc import Callable
 from threading import Lock
 
-from anime_cli.history import History, Progress
+from anime_cli.history import History, HistoryError, Progress
 from anime_cli.login import account_since
 from anime_cli.mal import (
     InvalidClientId,
@@ -139,23 +139,28 @@ class Tracker:
             login = self._login
             if login.account is None or login.expired:
                 return False
-            for anime, unsent, last in self._to_send():
-                title = printable(anime.title)
-                try:
-                    self._send(login, anime.mal_id, title, last)
-                except Rejected as error:
-                    # Repeating it would not help, but the next episode will be a new attempt.
-                    self._tell(login, f"{title}, episode {last.episode:g}: {self._describe(error)}")
-                except MalError as error:
-                    reason = self._describe(error)
-                    self._fail(
-                        login, error, f"{reason} Your progress is saved and will be sent later."
-                    )
-                    return False
-                if login is not self._login:
-                    return False  # logged out or in meanwhile, the rest waits for the next send
-                self._history.mark_sent(anime, unsent)
-            return True
+            try:
+                return self._send_waiting(login)
+            except HistoryError as error:
+                self._tell(login, str(error))  # what has not been marked is looked at again
+                return False
+
+    def _send_waiting(self, login: _Login) -> bool:
+        for anime, unsent, last in self._to_send():
+            title = printable(anime.title)
+            try:
+                self._send(login, anime.mal_id, title, last)
+            except Rejected as error:
+                # Repeating it would not help, but the next episode will be a new attempt.
+                self._tell(login, f"{title}, episode {last.episode:g}: {self._describe(error)}")
+            except MalError as error:
+                reason = self._describe(error)
+                self._fail(login, error, f"{reason} Your progress is saved and will be sent later.")
+                return False
+            if login is not self._login:
+                return False  # logged out or in meanwhile, the rest waits for the next send
+            self._history.mark_sent(anime, unsent)
+        return True
 
     def _to_send(self) -> list[tuple[Anime, float, Progress]]:
         """Return each waiting title with its highest unsent episode and the viewing to send.

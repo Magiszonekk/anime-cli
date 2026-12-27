@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from anime_cli import tracker as tracker_module
-from anime_cli.history import History, Progress
+from anime_cli.history import History, HistoryError, Progress
 from anime_cli.mal import Airing, ListState, ListStatus, LoginRequired, MalError, MalTitle, Rejected
 from anime_cli.models import Anime
 from anime_cli.tracker import FORGET_AFTER, STATUS_TIMEOUT, Tracker, changes_for, latest
@@ -543,3 +543,17 @@ def test_without_another_account_an_episode_started_again_is_still_sent(tracker,
 
     assert tracker.send()
     assert account.updates == [5]
+
+
+@pytest.mark.parametrize("method", ["unsent", "progress", "mark_sent"])
+def test_a_history_that_cannot_be_used_does_not_get_in_the_way(
+    tracker, history, account, messages, monkeypatch, method
+):
+    def fail(*args):
+        raise HistoryError("Cannot use the watch history: database is locked.")
+
+    history.record(FRIEREN, 1, LENGTH, LENGTH)
+    monkeypatch.setattr(history, method, fail)
+
+    assert not tracker.send()
+    assert messages[-1] == "Cannot use the watch history: database is locked."
