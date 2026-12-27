@@ -5,8 +5,10 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from itertools import pairwise
 
@@ -39,6 +41,7 @@ class Handler(SimpleHTTPRequestHandler):
         elif behaviour == "dead" or (behaviour == "cut" and start >= CUT):
             self.send_error(404)
         elif behaviour == "silent" or (behaviour == "hang" and start >= CUT):
+            self.server.stuck.set()
             time.sleep(10)
         elif behaviour == "flaky" and start and self.server.requests.count(self.path) <= 2:
             self.send_error(503)
@@ -78,6 +81,7 @@ def server(media):
 
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.requests = []
+        server.stuck = threading.Event()  # set when a request is left unanswered
         threading.Thread(target=server.serve_forever, daemon=True).start()
         yield server
         server.shutdown()
@@ -291,3 +295,297 @@ def test_reports_missing_mpv(monkeypatch):
 
     with pytest.raises(PlayerError, match="mpv is not installed"):
         play([Stream(url="https://example.com/a.m3u8", server="any")], "Test")
+
+
+@pytest.fixture
+def processes(monkeypatch):
+    """The mpv processes the player has started."""
+    started = []
+    popen = subprocess.Popen
+
+    def record(command, *args, **kwargs):
+        process = popen(command, *args, **kwargs)
+        if command[0] == "mpv":
+            started.append(process)
+        return process
+
+    monkeypatch.setattr(subprocess, "Popen", record)
+    return started
+
+
+def wait_for(condition):
+    deadline = time.monotonic() + 20
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+class Running:
+    """play() in a thread of its own, as the interface runs it."""
+
+    def __init__(self, streams, **kwargs):
+        self.stop = threading.Event()
+        self._pool = ThreadPoolExecutor(1)
+        self.result = self._pool.submit(play, streams, "Test", stop=self.stop, **kwargs)
+        self._pool.shutdown(wait=False)
+
+    def wait_until(self, condition):
+        wait_for(lambda: condition() or self.result.done())
+        assert not self.result.done(), self.result.result()
+
+    def end(self):
+        """Ask for the end and check that it comes soon."""
+        asked = time.monotonic()
+        self.stop.set()
+        assert self.result.result(timeout=20) is Ending.STOPPED
+        assert time.monotonic() - asked < 3  # about a second, with room for a busy machine
+
+
+def test_does_not_start_mpv_when_the_end_has_been_asked_for(processes):
+    stop = threading.Event()
+    stop.set()
+    seen = []
+
+    streams = [Stream(url="https://example.com/a.m3u8", server="any")]
+    assert play(streams, "Test", on_stream=seen.append, stop=stop) is Ending.STOPPED
+    assert seen == []
+    assert processes == []
+
+
+@needs_mpv
+def test_another_thread_can_end_it_while_mpv_is_starting(stream, mpv, processes):
+    running = Running([stream()])
+    running.wait_until(lambda: processes)
+
+    running.end()
+
+    assert processes[0].poll() is not None
+
+
+@needs_mpv
+def test_another_thread_can_end_it_while_a_stream_is_opening(stream, server, mpv, processes):
+    running = Running([stream("silent"), stream()])
+    running.wait_until(server.stuck.is_set)
+
+    running.end()
+
+    assert processes[0].poll() is not None
+    assert server.requests == ["/silent/full.m3u8"]
+
+
+@needs_mpv
+def test_there_is_no_picture_while_mpv_is_still_getting_to_the_position(stream, server, fast, mpv):
+    positions, pictures = [], []
+    running = Running(
+        [stream("hang"), stream()],
+        start=CUT + SEGMENT,
+        on_progress=lambda position, duration: positions.append(position),
+        on_picture=lambda: pictures.append(True),
+    )
+    running.wait_until(lambda: server.stuck.is_set() and positions)
+
+    running.end()
+
+    assert positions == [pytest.approx(CUT + SEGMENT, abs=0.2)]
+    assert pictures == []
+
+
+@needs_mpv
+@pytest.mark.parametrize("config", ["", "pause=yes\n"])
+def test_reports_the_picture(config, stream, mpv, tmp_path):
+    with (tmp_path / "mpv.conf").open("a") as file:
+        file.write(config)
+    seen = []
+
+    def on_picture():
+        seen.append("picture")
+        mpv("quit")
+
+    play(
+        [stream()],
+        "Test",
+        start=60,
+        on_progress=lambda position, duration: seen.append(round(position)),
+        on_picture=on_picture,
+    )
+
+    assert seen.index("picture") > 0  # the position is known by then
+    assert seen[: seen.index("picture")] == [60]
+
+
+@needs_mpv
+def test_another_thread_can_end_it_while_a_stream_is_stalled(stream, server, fast, mpv, processes):
+    running = Running([stream("hang"), stream()], start=80)
+    running.wait_until(server.stuck.is_set)
+    running.wait_until(lambda: mpv("get_property", "paused-for-cache"))
+
+    running.end()
+
+    assert processes[0].poll() is not None
+    assert not any(path.startswith("/good/") for path in server.requests)
+
+
+@needs_mpv
+def test_another_thread_can_end_it_while_it_plays(stream, mpv, processes):
+    positions = []
+    running = Running([stream()], on_progress=lambda position, duration: positions.append(position))
+    running.wait_until(lambda: len(positions) >= 5)
+
+    running.end()
+
+    assert processes[0].poll() is not None
+
+
+@needs_mpv
+def test_another_thread_can_end_it_while_it_is_paused(stream, mpv, processes):
+    positions, pauses = [], []
+    running = Running(
+        [stream()],
+        on_progress=lambda position, duration: positions.append(position),
+        on_pause=pauses.append,
+    )
+    running.wait_until(lambda: positions)
+    mpv("set_property", "pause", True)
+    running.wait_until(lambda: pauses)
+
+    running.end()
+
+    assert processes[0].poll() is not None
+
+
+@needs_mpv
+def test_asking_for_the_end_after_the_end_is_harmless(stream, fast):
+    stop = threading.Event()
+
+    assert play([stream()], "Test", start=100, stop=stop) is Ending.FINISHED
+    stop.set()
+
+
+@needs_mpv
+def test_reports_when_the_viewer_pauses_and_goes_on(stream, mpv):
+    positions, pauses = [], []
+
+    def on_progress(position, duration):
+        positions.append(position)
+        if len(positions) == 5:
+            mpv("set_property", "pause", True)
+
+    def on_pause(paused):
+        pauses.append(paused)
+        if paused:
+            mpv("set_property", "pause", False)
+        else:
+            mpv("quit")
+
+    ending = play([stream()], "Test", on_progress=on_progress, on_pause=on_pause)
+
+    assert ending is Ending.STOPPED
+    assert pauses == [True, False]
+
+
+@needs_mpv
+def test_reports_a_pause_that_is_there_from_the_start(stream, mpv, tmp_path):
+    with (tmp_path / "mpv.conf").open("a") as config:
+        config.write("pause=yes\n")
+    pauses = []
+
+    def on_pause(paused):
+        pauses.append(paused)
+        mpv("quit")
+
+    assert play([stream()], "Test", on_pause=on_pause) is Ending.STOPPED
+    assert pauses == [True]
+
+
+@needs_mpv
+def test_ctrl_c_closes_mpv(stream, mpv, processes):
+    def on_progress(position, duration):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        play([stream()], "Test", on_progress=on_progress)
+
+    assert processes[0].poll() is not None
+
+
+@pytest.fixture
+def fake_mpv(tmp_path, monkeypatch):
+    """Put a stand-in called mpv on the PATH, which runs ``body`` with the IPC connection."""
+
+    def install(body):
+        script = tmp_path / "bin" / "mpv"
+        script.parent.mkdir()
+        script.write_text(f"""#!{sys.executable}
+import json, socket, sys, time
+argument = next(a for a in sys.argv if a.startswith("--input-ipc-client="))
+connection = socket.socket(fileno=int(argument.rsplit("/", 1)[1]))
+{body}
+""")
+        script.chmod(0o755)
+        monkeypatch.setenv("PATH", str(script.parent))
+
+    return install
+
+
+OBEDIENT = """
+for line in connection.makefile():
+    reply = {"request_id": json.loads(line)["request_id"], "error": "success"}
+    connection.sendall(json.dumps(reply).encode() + b"\\n")
+"""
+
+ANY = [Stream(url="https://example.com/a.m3u8", server="any")]
+
+
+def test_an_mpv_that_does_not_answer_or_quit_is_killed(fake_mpv, processes):
+    fake_mpv("time.sleep(60)")
+    running = Running(ANY)
+    running.wait_until(lambda: processes)
+
+    running.end()
+
+    assert processes[0].returncode == -9
+
+
+def test_an_mpv_that_lingers_after_its_window_has_closed_can_be_ended(
+    fake_mpv, processes, monkeypatch
+):
+    fake_mpv("connection.close()\ntime.sleep(60)")
+    waiting = threading.Event()
+    check_exit = player._Mpv.check_exit
+
+    def watched(mpv):
+        waiting.set()
+        check_exit(mpv)
+
+    monkeypatch.setattr(player._Mpv, "check_exit", watched)
+    running = Running(ANY)
+    running.wait_until(waiting.is_set)
+
+    running.end()
+
+    assert processes[0].returncode == -9
+
+
+@pytest.mark.parametrize("status", [0, 1])
+def test_a_lingering_mpv_is_still_judged_by_how_it_ends(status, fake_mpv):
+    fake_mpv(f"connection.close()\ntime.sleep(0.5)\nsys.exit({status})")
+    running = Running(ANY)
+
+    if status:
+        with pytest.raises(PlayerError, match="status 1"):
+            running.result.result(timeout=20)
+    else:
+        assert running.result.result(timeout=20) is Ending.STOPPED
+
+
+def test_an_end_asked_for_as_the_last_stream_fails_is_not_an_error(fake_mpv, monkeypatch):
+    fake_mpv(OBEDIENT)
+    stop = threading.Event()
+
+    def fail(mpv, stream, position, *callbacks):
+        stop.set()
+        raise player._StreamFailed(position, "gone")
+
+    monkeypatch.setattr(player, "_play_stream", fail)
+
+    assert play(ANY, "Test", stop=stop) is Ending.STOPPED

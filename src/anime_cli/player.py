@@ -1,10 +1,13 @@
 """Plays an episode in mpv and reports how far the viewer got."""
 
 import json
+import math
 import shutil
 import socket
 import subprocess
 import tempfile
+import threading
+import time
 from collections import deque
 from collections.abc import Callable, Sequence
 from enum import Enum, auto
@@ -14,6 +17,8 @@ from anime_cli.models import Stream, Subtitle
 
 STALL_TIMEOUT = 20.0  # seconds without progress before the next stream is tried
 END_TOLERANCE = 15.0  # seconds, the announced length is not always exact
+STOP_INTERVAL = 0.1  # seconds between two looks at whether another thread wants the end
+STOP_GRACE = 0.5  # seconds mpv gets to quit by itself then, before it is killed
 
 OPTIONS = (
     "--idle=yes",  # keeps the window open while the next stream is being tried
@@ -46,25 +51,40 @@ def play(
     start: float = 0.0,
     on_progress: Callable[[float, float | None], None] = lambda position, duration: None,
     on_stream: Callable[[Stream], None] = lambda stream: None,
+    on_pause: Callable[[bool], None] = lambda paused: None,
+    on_picture: Callable[[], None] = lambda: None,
+    stop: threading.Event | None = None,
 ) -> Ending:
     """Play the first stream that works and wait until the viewer is done.
 
-    When a stream breaks off, the next one takes over at the same position.
+    When a stream breaks off, the next one takes over at the same position. ``on_pause`` hears
+    when the viewer pauses and when they go on. ``on_picture`` is called once a stream has
+    something on the screen, and again after a jump. ``on_progress`` can report a position
+    before that, while mpv is still getting there.
+
+    Another thread can end the playback by setting ``stop``, at any moment. mpv is then closed
+    within about a second and the result is ``Ending.STOPPED``.
     """
+    if stop is not None and stop.is_set():
+        return Ending.STOPPED
     if shutil.which("mpv") is None:
         raise PlayerError("mpv is not installed.")
     position = start
     reason = "there are no streams"
-    with _Mpv(title) as mpv:
+    with _Mpv(title, on_pause, stop) as mpv:
         try:
             # In this order, so that the length is known when the first position comes.
             mpv.observe("duration", "time-pos", "pause")
             for stream in streams:
+                mpv.check_stop()
                 on_stream(stream)
                 try:
-                    return _play_stream(mpv, stream, position, on_progress)
+                    return _play_stream(mpv, stream, position, on_progress, on_picture)
                 except _StreamFailed as failure:
                     position, reason = failure.position, failure.reason
+            mpv.check_stop()  # the end can be asked for just as the last stream fails
+        except _Stopped:
+            return Ending.STOPPED
         except _Closed:
             mpv.check_exit()
             return Ending.STOPPED
@@ -76,6 +96,7 @@ def _play_stream(
     stream: Stream,
     start: float,
     on_progress: Callable[[float, float | None], None],
+    on_picture: Callable[[], None],
 ) -> Ending:
     # mpv also understands local paths and its own pseudo protocols, the site must not use them.
     urls = [stream.url, stream.audio_url, *(subtitle.url for subtitle in stream.subtitles)]
@@ -114,6 +135,8 @@ def _play_stream(
             case {"event": "property-change", "name": "time-pos", "data": int() | float() as value}:
                 position = value
                 on_progress(position, duration)
+            case {"event": "playback-restart"}:
+                on_picture()
             case {"event": "end-file", "reason": "quit" | "stop"}:
                 return Ending.STOPPED
             case {"event": "end-file", "reason": "eof"} if position > start and (
@@ -145,6 +168,10 @@ class _Closed(Exception):
     """mpv ended the connection."""
 
 
+class _Stopped(Exception):
+    """Another thread wants the playback to end."""
+
+
 class _StreamFailed(Exception):
     def __init__(self, position: float, reason: str) -> None:
         super().__init__(reason)
@@ -155,10 +182,14 @@ class _StreamFailed(Exception):
 class _Mpv:
     """A running mpv, controlled over its JSON IPC protocol."""
 
-    def __init__(self, title: str) -> None:
+    def __init__(
+        self, title: str, on_pause: Callable[[bool], None], stop: threading.Event | None
+    ) -> None:
         self._output = tempfile.TemporaryFile()  # noqa: SIM115 - closed in __exit__
         self._socket, remote = socket.socketpair()
         self._buffer = b""
+        self._on_pause = on_pause
+        self._stop = stop
         self.paused = False
         self._unread: deque[dict[str, Any]] = deque()
         self._request_id = 0
@@ -184,11 +215,19 @@ class _Mpv:
         # linger for seconds, and by now it has nothing left to save.
         self._socket.close()
         try:
-            self._process.wait(timeout=1)
+            self._process.wait(timeout=STOP_GRACE if self._stop_wanted() else 1)
         except subprocess.TimeoutExpired:
             self._process.kill()
             self._process.wait()
         self._output.close()
+
+    def check_stop(self) -> None:
+        """Raise ``_Stopped`` if another thread wants the end."""
+        if self._stop_wanted():
+            raise _Stopped
+
+    def _stop_wanted(self) -> bool:
+        return self._stop is not None and self._stop.is_set()
 
     def observe(self, *names: str) -> None:
         """Ask for a message whenever one of the properties changes."""
@@ -219,6 +258,7 @@ class _Mpv:
         self._request_id += 1
         message = {"command": command, "request_id": self._request_id, "async": background}
         try:
+            self._socket.settimeout(STALL_TIMEOUT)  # the last read may have left a short one
             self._socket.sendall(json.dumps(message, ensure_ascii=False).encode() + b"\n")
         except OSError:
             raise _Closed from None
@@ -230,6 +270,11 @@ class _Mpv:
 
     def check_exit(self) -> None:
         """Raise an error if mpv ended for another reason than the viewer closing it."""
+        while self._stop is not None and self._process.poll() is None:
+            if self._stop.wait(STOP_INTERVAL):
+                break
+        if self._stop_wanted():
+            return  # how mpv ends does not matter any more, __exit__ sees to it
         status = self._process.wait()
         # 1 means that mpv could not start, a negative status that a signal killed it.
         if status == 1 or status < 0:
@@ -238,10 +283,21 @@ class _Mpv:
             raise PlayerError(f"mpv stopped unexpectedly (status {status}).\n{output}".rstrip())
 
     def _receive(self, timeout: float | None = None) -> dict[str, Any]:
-        self._socket.settimeout(timeout)
-        while b"\n" not in self._buffer:
+        deadline = math.inf if timeout is None else time.monotonic() + timeout
+        while True:
+            self.check_stop()  # also while messages keep coming
+            if b"\n" in self._buffer:
+                break
+            wait = deadline - time.monotonic()
+            if wait <= 0:
+                raise TimeoutError
+            if self._stop is not None:
+                wait = min(wait, STOP_INTERVAL)
+            self._socket.settimeout(None if wait == math.inf else wait)
             try:
                 data = self._socket.recv(65536)
+            except TimeoutError:
+                continue
             except ConnectionError:
                 data = b""
             if not data:
@@ -249,6 +305,8 @@ class _Mpv:
             self._buffer += data
         line, _, self._buffer = self._buffer.partition(b"\n")
         message = json.loads(line.decode(errors="replace"))
-        if message.get("name") == "pause":
+        # Noticed here and not by whoever reads the messages, because load() drops some of them.
+        if message.get("name") == "pause" and message["data"] != self.paused:
             self.paused = message["data"]
+            self._on_pause(self.paused)
         return message
