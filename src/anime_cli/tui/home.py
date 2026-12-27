@@ -295,9 +295,8 @@ class HomeScreen(Screen[None]):
             self._field.focus()  # deferred like the lists, so that the last tab wins
         else:
             pane.browser.focus()
-        self._show_choices()
         pane.load_missing()
-        self._describe()
+        pane.update()  # the access can have changed since the list was written
         self.refresh_bindings()
 
     def _show_choices(self) -> None:

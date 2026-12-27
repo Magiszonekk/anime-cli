@@ -165,7 +165,10 @@ class NewPane(Pane):
     def why_empty(self) -> str:
         if self._error is not None:
             return explain(self._error, _RETRY)
-        if self.app.backend.access is not Access.ACCOUNT:
+        access = self.app.backend.access
+        if access is Access.NOTHING:  # also somebody who is logged in
+            return "New episodes need a valid MyAnimeList Client ID. Press a to enter one."
+        if access is Access.PUBLIC:
             return "New episodes come from your MyAnimeList list. Press a to log in."
         if self._found is None:
             return ""  # it is asked for when the tab is opened
@@ -368,7 +371,9 @@ class ListsPane(Pane):
     def why_empty(self) -> str:
         backend = self.app.backend
         if not any(title.status for title in backend.titles()):
-            if backend.access is not Access.ACCOUNT:
+            if backend.access is Access.NOTHING:
+                return "Your lists need a valid MyAnimeList Client ID. Press a to enter one."
+            if backend.access is Access.PUBLIC:
                 return "Your lists are on MyAnimeList. Press a to log in."
             if backend.user_name is None:
                 return f"Your MyAnimeList list has not been loaded. {_RETRY}"

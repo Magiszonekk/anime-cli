@@ -963,13 +963,41 @@ async def test_an_empty_list_says_why_and_which_key_helps(world):
     async with running(world) as (pilot, app):
         assert sentence(app) == "Nothing to continue. Press 5 to search or 3 to see this season."
         await pilot.press("2")
-        assert sentence(app) == "New episodes come from your MyAnimeList list. Press a to log in."
+        assert sentence(app) == (
+            "New episodes need a valid MyAnimeList Client ID. Press a to enter one."
+        )
         await pilot.press("3")
         assert sentence(app) == (
             "Seasons need a valid MyAnimeList Client ID. Press a to enter one."
         )
         await pilot.press("4")
+        assert sentence(app) == (
+            "Your lists need a valid MyAnimeList Client ID. Press a to enter one."
+        )
+
+
+async def test_with_a_client_id_and_no_login_new_and_lists_ask_for_the_login(world):
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        assert sentence(app) == "New episodes come from your MyAnimeList list. Press a to log in."
+        await pilot.press("4")
         assert sentence(app) == "Your lists are on MyAnimeList. Press a to log in."
+
+
+async def test_a_refused_client_id_is_not_taken_for_a_missing_login(world):
+    on_list(world)
+
+    def refused(year, name):
+        raise InvalidClientId("MyAnimeList does not accept the Client ID.")
+
+    world.mal.season = refused
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "does not accept the Client ID")
+        for key in "24":
+            await pilot.press(key)
+            assert "need a valid MyAnimeList Client ID" in sentence(app)
+            assert "log in" not in sentence(app)
 
 
 async def test_an_account_with_nothing_to_show_says_so(world):
