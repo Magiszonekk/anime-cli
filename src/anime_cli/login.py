@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Self
+from typing import IO, Self
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
@@ -78,7 +78,7 @@ def token_path() -> Path:
 
 
 def is_logged_in() -> bool:
-    return token_path().exists()
+    return _Token.saved() is not None
 
 
 def saved_login() -> str | None:
@@ -353,9 +353,17 @@ def _locked(name: str) -> Iterator[None]:
     """Keep other threads and other programs out, with a lock file next to the token."""
     path = token_path().with_name(name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with _THREAD_LOCKS[name], path.open("a") as file:  # closing it lets the lock go
+    with _THREAD_LOCKS[name], _open_lock(path) as file:  # closing it lets the lock go
         fcntl.flock(file, fcntl.LOCK_EX)
         yield
+
+
+def _open_lock(path: Path) -> IO[str]:
+    try:
+        return path.open("a")
+    except PermissionError:
+        # A run with sudo has left it to root. Reading is enough to lock it.
+        return path.open()
 
 
 @dataclass(frozen=True, slots=True)

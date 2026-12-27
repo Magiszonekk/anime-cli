@@ -1474,6 +1474,7 @@ def test_login_that_cannot_be_read_counts_as_none(site, unreadable):
     with pytest.raises(LoginRequired, match=r"needs your MyAnimeList account\.$"):
         open_account()
     assert saved_login() is None
+    assert not is_logged_in()  # or a command that only watches would ask for the account
     assert site.asked == []
 
     log_in_as(site, "tester")  # replaces the file
@@ -1509,3 +1510,27 @@ def test_usual_request_outlasts_the_renewal_and_uses_the_old_token(site, monkeyp
         assert account.user_name() == "tester"
     site.renews.set()
     assert site.renewals == ["refresh-1"]
+
+
+def test_lock_file_that_root_has_made_does_not_stop_a_login(site, monkeypatch):
+    """After a run with sudo the lock files are root's, and others can only read them."""
+    opening = Path.open
+
+    def open_as_another_user(path, mode="r", *args, **kwargs):
+        if path.suffix == ".lock" and mode != "r":
+            raise PermissionError(13, "Permission denied")
+        return opening(path, mode, *args, **kwargs)
+
+    save_token(renew_in=-1)
+    for name in ("mal-token.lock", "mal-token.renewal.lock"):
+        token_path().with_name(name).touch()
+    monkeypatch.setattr(Path, "open", open_as_another_user)
+
+    log_out()
+    assert not is_logged_in()
+    log_in_as(site, "tester")
+    save_token(access="access-1", refresh="refresh-1", renew_in=-1)
+    site.issued = 1
+    with open_account() as account:
+        assert account.user_name() == "tester"
+    assert saved_token()["refresh"] == "refresh-2"
