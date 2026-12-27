@@ -1,11 +1,15 @@
 """Runs whole commands with a fake site, player and menu."""
 
 import json
+import os
+import signal
 import socket
+import subprocess
 import sys
 import time
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -746,6 +750,63 @@ def test_logout_says_in_one_line_why_it_cannot(monkeypatch, capsys):
     assert printed.err.startswith("anime: Could not log out: ")
     assert printed.err.endswith(f"'{lock}'.\n")
     assert printed.err.count("\n") == 1
+
+
+# A command that gets a signal during an episode, and again while it saves the position.
+SIGNALLED = """
+import signal, sys
+
+sys.path.insert(0, sys.argv[1])
+from fakes import FakeSite
+
+from anime_cli import cli, player
+from anime_cli.history import History
+
+number = int(sys.argv[2])
+record = History.record
+
+
+def record_while_it_comes_again(*args, **kwargs):
+    signal.raise_signal(number)
+    record(*args, **kwargs)
+
+
+def play(streams, title, on_progress, **rest):
+    on_progress(400.0, 1440.0)
+    History.record = record_while_it_comes_again
+    signal.raise_signal(number)
+
+
+player.play = play
+cli.default_provider = FakeSite
+sys.exit(cli.main(["search", "frieren", "-e", "1"]))
+"""
+
+
+@pytest.mark.parametrize("number", [signal.SIGHUP, signal.SIGTERM], ids=["SIGHUP", "SIGTERM"])
+def test_a_closed_terminal_ends_a_command_with_the_position_saved(number):
+    package = str(Path(cli.__file__).parents[1])
+    path = os.pathsep.join(filter(None, [package, os.environ.get("PYTHONPATH")]))
+
+    ended = subprocess.run(
+        [sys.executable, "-c", SIGNALLED, str(Path(__file__).parent), str(int(number))],
+        env={**os.environ, "PYTHONPATH": path},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert ended.returncode == 128 + number, ended.stderr
+    with History() as history:
+        assert history.progress(FRIEREN)[1].position == 400
+
+
+def test_the_signal_handlers_are_as_before_after_a_command(viewer):
+    before = [signal.getsignal(number) for number in (signal.SIGHUP, signal.SIGTERM)]
+    viewer.stops = [600]
+    main(["search", "frieren", "-e", "1"])
+
+    assert [signal.getsignal(number) for number in (signal.SIGHUP, signal.SIGTERM)] == before
 
 
 @pytest.fixture

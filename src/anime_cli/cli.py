@@ -1,6 +1,7 @@
 """The ``anime`` command."""
 
 import argparse
+import signal
 import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
@@ -61,7 +62,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         args.run = _interface
     try:
-        with History() as history:
+        with _ended_by_signals(), History() as history:
             return args.run(args, history)
     except InvalidClientId as error:
         hint = f"To enter another one, delete {client_id_path()}"
@@ -72,6 +73,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+
+
+@contextmanager
+def _ended_by_signals() -> Iterator[None]:
+    """Let SIGTERM, and the SIGHUP of a closed terminal window, end the program like Ctrl+C.
+
+    By itself Python ends at once then, without saving a position or a renewed login.
+    """
+    replaced: dict[int, signal.Handlers] = {}
+
+    def leave(number: int, frame: object) -> None:
+        # Only once, and none is let through any more: a closed window can send two, and the
+        # second one would interrupt the saving that the first one has started.
+        for each in replaced:
+            signal.signal(each, signal.SIG_IGN)
+        replaced.clear()
+        sys.exit(128 + number)
+
+    for number in (signal.SIGHUP, signal.SIGTERM):
+        if signal.getsignal(number) == signal.SIG_DFL:  # nohup has set another one
+            replaced[number] = signal.signal(number, leave)
+    try:
+        yield
+    finally:
+        for number, handler in replaced.items():
+            signal.signal(number, handler)
 
 
 def _explain(error: Exception) -> str:
