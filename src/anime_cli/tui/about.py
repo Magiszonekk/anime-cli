@@ -92,6 +92,8 @@ class About(VerticalScroll, can_focus=False):
         if title is None or before is None or not same_title(_anime(title), _anime(before)):
             self._stop_waiting()  # the moment starts over
             self.scroll_home(animate=False, immediate=True, force=True)
+        if title is None:
+            self._text.update("")
         self._draw()
         self._ask_soon()
 
@@ -115,8 +117,7 @@ class About(VerticalScroll, can_focus=False):
         """Write what is known about the title, and why that is not all."""
         title = self._title
         if title is None:
-            self._text.update("")
-            return
+            return  # a message, or nothing: there is only what has been written already
         anime = _anime(title)
         details = None if anime.mal_id is None else self._cache.get(anime.mal_id)
         name, notes = "", []
@@ -164,9 +165,8 @@ class About(VerticalScroll, can_focus=False):
 
     def _catch_up(self) -> None:
         """For when the widget may be visible again, or there may be more to know."""
-        if self._title is not None:  # a message stays as it is
-            self._draw()  # another About may have loaded the title meanwhile
-            self._ask_soon()
+        self._draw()  # another About may have loaded the title meanwhile
+        self._ask_soon()
 
     def _ask_soon(self) -> None:
         if self._wait is None and self.is_mounted and self._missing():
@@ -179,12 +179,10 @@ class About(VerticalScroll, can_focus=False):
 
     def _ask(self) -> None:
         self._wait = None
+        self._draw()  # another About may have loaded the title meanwhile
         anime = self._missing()
-        if anime is None:
-            self._draw()  # another About may have loaded the title meanwhile
-            return
         # Not is_current: Textual says that also of the screen under the top one, however covered.
-        if not (self.is_on_screen and self.screen.is_active):
+        if anime is None or not (self.is_on_screen and self.screen.is_active):
             return  # on_show() and _screen_changed() bring us back here
         self._asking.add(anime.mal_id)
         background.run(

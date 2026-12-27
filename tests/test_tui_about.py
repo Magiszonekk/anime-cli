@@ -327,7 +327,7 @@ async def test_a_sentence_says_why_there_is_no_description(
         assert not app.screen.query(Toast)
 
 
-async def test_after_an_error_only_another_look_at_the_title_tries_again(world):
+async def test_after_an_error_the_next_look_at_the_title_tries_again(world):
     world.mal.error = MalError("Could not reach MyAnimeList.")
     app = world.start()
     async with app.run_test(size=(80, 24)) as pilot:
