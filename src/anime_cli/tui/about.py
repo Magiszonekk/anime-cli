@@ -63,6 +63,7 @@ class About(VerticalScroll, can_focus=False):
         self._changes = 0  # how often titles_changed has said that things may be different now
         self._asking: set[int] = set()  # the MAL ids of the requests that are running
         self._wait: Timer | None = None  # until the title has stayed long enough
+        self._was_shown = False  # in the latest layout of the screen
 
     def compose(self) -> ComposeResult:
         yield self._text
@@ -70,9 +71,10 @@ class About(VerticalScroll, can_focus=False):
     def on_mount(self) -> None:
         self.app.titles_changed.subscribe(self, self._titles_changed)
         self.app.screen_change_signal.subscribe(self, self._screen_changed)
+        self.screen.screen_layout_refresh_signal.subscribe(self, self._laid_out)
 
     def on_show(self) -> None:
-        self._catch_up()
+        self._laid_out(self.screen)
 
     def show(self, title: Anime | MalTitle | Details | None) -> None:
         """Describe another title, None for nothing. Can be called for every move of a cursor.
@@ -172,8 +174,8 @@ class About(VerticalScroll, can_focus=False):
         self._draw()  # another About may have loaded the title meanwhile
         anime = self._missing()
         # Not is_current: Textual says that also of the screen under the top one, however covered.
-        if anime is None or not (self.is_on_screen and self.screen.is_active):
-            return  # on_show() and _screen_changed() bring us back here
+        if anime is None or not (self._is_shown and self.screen.is_active):
+            return  # _laid_out() and _screen_changed() bring us back here
         self._asking.add(anime.mal_id)
         background.run(
             self,
@@ -203,6 +205,19 @@ class About(VerticalScroll, can_focus=False):
         self._changes += 1
         self._problem = None  # there may be a Client ID now, or a working connection
         self._catch_up()
+
+    @property
+    def _is_shown(self) -> bool:
+        # Not is_on_screen, which can make Textual work out a new layout, see _laid_out().
+        return all(node.display for node in self.ancestors_with_self)
+
+    def _laid_out(self, _: Screen) -> None:
+        # Show alone is not enough. Textual compares two layouts to find out who gets it, and
+        # misses a widget if anything has asked for the new layout in between.
+        shown = self._is_shown
+        if shown and not self._was_shown:
+            self._catch_up()
+        self._was_shown = shown
 
     def _screen_changed(self, _: Screen) -> None:
         self._catch_up()  # this screen may be on top again

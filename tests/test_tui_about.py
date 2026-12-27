@@ -245,6 +245,22 @@ async def test_it_loads_the_current_title_when_the_screen_switches_to_it(world):
         assert world.mal.described == [WITNESS.mal_id, FRIEREN.mal_id]
 
 
+async def test_it_loads_also_when_textual_misses_that_it_is_shown(world):
+    """Textual compares two layouts to find out, and here something asks for the new one first."""
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.display = False
+        about.show(FRIEREN)
+        await after_a_moment(pilot, world)
+
+        about.display = True
+        compositor = app.screen._compositor
+        compositor._full_map_invalidated = True  # as after scrolling
+        assert about in compositor.full_map
+        await wait_for(pilot, SYNOPSIS)
+
+
 async def test_it_asks_nothing_while_another_screen_covers_it(world):
     app = world.start()
     async with app.run_test(size=(80, 24)) as pilot:
