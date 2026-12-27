@@ -22,15 +22,11 @@ from anime_cli.tui.playback import same_title
 if TYPE_CHECKING:
     from anime_cli.tui.app import AnimeApp
 
-DELAY = 0.3  # seconds a title has to stay before MyAnimeList is asked about it
-
-_LOADING = "Loading…"
-_NO_ENTRY = "No description: this title has no single entry on MyAnimeList."
-_NO_CLIENT_ID = "Descriptions come from MyAnimeList and need a Client ID. Press a to enter one."
-_NO_SYNOPSIS = "MyAnimeList has no synopsis for this title."
+_DELAY = 0.3  # seconds a title has to stay before MyAnimeList is asked about it
 _MUTED = ".about--muted"
 
-# Shared by all screens: what was read beside a list is there at once on the title's own screen.
+# What can be shown without asking. All screens share it, so a description read beside a list
+# is there at once on the screen of the title.
 _loaded: WeakKeyDictionary[Backend, dict[int, Details]] = WeakKeyDictionary()
 
 
@@ -67,7 +63,7 @@ class About(VerticalScroll, can_focus=False):
         super().__init__(id=id, classes=classes)
         self._heading = heading
         self._text = Static(markup=False)
-        self._title: Anime | MalTitle | None = None  # what is described
+        self._title: Anime | MalTitle | None = None  # what is described, None also for a message
         self._problem: Exception | None = None  # why its description could not be loaded
         self._asking: set[int] = set()  # the MAL ids of the requests that are running
         self._wait: Timer | None = None  # until the title has stayed long enough
@@ -78,10 +74,9 @@ class About(VerticalScroll, can_focus=False):
     def on_mount(self) -> None:
         self.app.titles_changed.subscribe(self, self._titles_changed)
         self.app.screen_change_signal.subscribe(self, self._screen_changed)
-        self._ask_soon()
 
     def on_show(self) -> None:
-        self._ask_soon()
+        self._catch_up()
 
     def show(self, title: Anime | MalTitle | Details | None) -> None:
         """Describe another title, None for nothing. Can be called for every move of a cursor.
@@ -101,7 +96,7 @@ class About(VerticalScroll, can_focus=False):
 
     def show_message(self, text: str) -> None:
         """Show a sentence instead, for example why there is no description."""
-        self._title = None  # nothing is asked for or arrives under a message
+        self._title = None
         self._stop_waiting()
         self.scroll_home(animate=False, immediate=True, force=True)
         self._text.update(Content.styled(printable(text), _MUTED))
@@ -138,7 +133,7 @@ class About(VerticalScroll, can_focus=False):
         if lines := [line for line in lines if line]:
             lines.append(Content(""))
         if details and details.synopsis:
-            # As MyAnimeList gives it, line by line to keep the paragraphs.
+            # Unchanged, as the API agreement wants it. Line by line, to keep the paragraphs.
             lines.append(Content("\n".join(map(printable, details.synopsis.splitlines()))))
         else:
             lines.append(Content.styled(self._why_not(anime, details), _MUTED))
@@ -147,15 +142,15 @@ class About(VerticalScroll, can_focus=False):
     def _why_not(self, anime: Anime, details: Details | None) -> str:
         """Why there is no synopsis to show."""
         if anime.mal_id is None:
-            return _NO_ENTRY
+            return "No description: this title has no single entry on MyAnimeList."
         if details:
-            return _NO_SYNOPSIS
+            return "MyAnimeList has no synopsis for this title."
         if self._problem:
             hint = " Press a to change it." if isinstance(self._problem, InvalidClientId) else ""
-            return printable(f"Could not load the description. {self._problem}{hint}")
+            return printable(f"No description. {self._problem}{hint}")
         if self.app.backend.access is Access.NOTHING:
-            return _NO_CLIENT_ID
-        return _LOADING
+            return "Descriptions need a Client ID that MyAnimeList accepts. Press a to enter one."
+        return "Loading…"
 
     def _missing(self) -> Anime | None:
         """The title to ask MyAnimeList about, None when there is nothing to ask for now."""
@@ -166,9 +161,15 @@ class About(VerticalScroll, can_focus=False):
             return None
         return None if self.app.backend.access is Access.NOTHING else anime
 
+    def _catch_up(self) -> None:
+        """For when the widget may be visible again, or there may be more to know."""
+        if self._title is not None:  # a message stays as it is
+            self._draw()  # another About may have loaded the title meanwhile
+            self._ask_soon()
+
     def _ask_soon(self) -> None:
         if self._wait is None and self.is_mounted and self._missing():
-            self._wait = self.set_timer(DELAY, self._ask)
+            self._wait = self.set_timer(_DELAY, self._ask)
 
     def _stop_waiting(self) -> None:
         if self._wait is not None:
@@ -177,8 +178,9 @@ class About(VerticalScroll, can_focus=False):
 
     def _ask(self) -> None:
         self._wait = None
+        self._draw()  # another About may have loaded the title meanwhile
         anime = self._missing()
-        # Not is_current: Textual says that of the screen under the top one too, however covered.
+        # Not is_current: Textual says that also of the screen under the top one, however covered.
         if anime is None or not (self.screen.is_active and self.is_on_screen):
             return  # on_show() and _screen_changed() bring us back here
         self._asking.add(anime.mal_id)
@@ -207,13 +209,11 @@ class About(VerticalScroll, can_focus=False):
         return self._title is not None and _anime(self._title).mal_id == mal_id
 
     def _titles_changed(self, _: None) -> None:
-        if self._title is not None:  # a message stays as it is
-            self._problem = None  # there may be a Client ID now, or a working connection
-            self._draw()
-            self._ask_soon()
+        self._problem = None  # there may be a Client ID now, or a working connection
+        self._catch_up()
 
     def _screen_changed(self, _: Screen) -> None:
-        self._ask_soon()  # this screen may be on top again
+        self._catch_up()  # this screen may be on top again
 
 
 def _anime(title: Anime | MalTitle) -> Anime:
