@@ -139,12 +139,7 @@ class Tracker:
             login = self._login
             if login.account is None or login.expired:
                 return False
-            for anime, unsent in self._history.unsent():
-                if anime.mal_id is None:
-                    continue
-                if (last := self._last_finished(anime, unsent)) is None:
-                    self._history.mark_sent(anime, unsent)  # it was for another account
-                    continue
+            for anime, unsent, last in self._to_send():
                 title = printable(anime.title)
                 try:
                     self._send(login, anime.mal_id, title, last)
@@ -162,15 +157,27 @@ class Tracker:
                 self._history.mark_sent(anime, unsent)
             return True
 
-    def _last_finished(self, anime: Anime, unsent: float) -> Progress | None:
-        """Return the highest episode to send, of those finished with the account of today."""
-        since = account_since()  # what was watched before is not meant for this list
-        finished = [
-            viewing
-            for number, viewing in self._history.progress(anime).items()
-            if number <= unsent and viewing.watched and viewing.updated_at >= since
-        ]
-        return finished[-1] if finished else None
+    def _to_send(self) -> list[tuple[Anime, float, Progress]]:
+        """Return each waiting title with its highest unsent episode and the viewing to send.
+
+        What was watched for another account than today's counts as sent from now on. That is
+        settled before any request, so a failing one leaves none of it behind.
+        """
+        since = account_since()
+        waiting = []
+        for anime, unsent in self._history.unsent():
+            if anime.mal_id is None:
+                continue
+            finished = [
+                viewing
+                for number, viewing in self._history.progress(anime).items()
+                if number <= unsent and viewing.watched and viewing.updated_at >= since
+            ]
+            if finished:
+                waiting.append((anime, unsent, finished[-1]))  # they come in episode order
+            else:
+                self._history.mark_sent(anime, unsent)
+        return waiting
 
     def _send(self, login: _Login, mal_id: int, title: str, viewing: Progress) -> None:
         """Put an episode on the list, unless the account is switched before that."""

@@ -511,6 +511,19 @@ def test_what_the_account_before_has_not_got_is_not_sent_to_this_one(
     assert history.unsent() == []  # it is not offered again
 
 
+def test_what_was_for_the_account_before_is_set_aside_although_nothing_can_be_sent(
+    tracker, history, account, monkeypatch
+):
+    history.record(BLEACH, 2, LENGTH, LENGTH)
+    history.record(FRIEREN, 7, LENGTH, LENGTH)
+    switch_accounts(monkeypatch)
+    history.record(BLEACH, 3, LENGTH, LENGTH)  # the first title in the queue, and it fails
+    account.errors[269] = MalError("Unreachable.")
+
+    assert not tracker.send()
+    assert history.unsent() == [(BLEACH, 3)]
+
+
 def test_an_episode_finished_after_the_switch_is_sent_although_a_higher_one_waits(
     tracker, history, account, monkeypatch
 ):
