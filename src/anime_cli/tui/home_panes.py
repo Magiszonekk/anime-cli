@@ -383,8 +383,7 @@ class SearchPane(Pane):
 
     def why_empty(self) -> str:
         if self.error is not None:
-            key = "enter" if self.screen.typing else "r"
-            return explain(self.error, f"Press {key} to try again.")
+            return explain(self.error, "Press enter to try again.")  # in the field
         if self.results is None:
             return "Type a title and press enter."
         return f'Nothing found for "{self._query}". Type another title and press enter.'
@@ -416,7 +415,7 @@ class SearchPane(Pane):
         self.results = results
         self.update()
         if not results:
-            self.screen.nothing_found()
+            self.screen.nothing_to_choose()
 
     def _failed(self, error: Exception) -> None:
         self._job = None
@@ -425,6 +424,8 @@ class SearchPane(Pane):
         else:
             self.error = error
         self.update()
+        if not self.results:
+            self.screen.nothing_to_choose()
 
 
 def lost_access(access: Access) -> str:

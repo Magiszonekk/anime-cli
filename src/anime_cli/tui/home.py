@@ -190,9 +190,9 @@ class HomeScreen(Screen[None]):
         for pane in (self._unfinished, self._new, self._lists):
             pane.update()
 
-    def nothing_found(self) -> None:
-        """Go back to typing, unless the user has left the results meanwhile."""
-        if self.focused and self._search.browser in self.focused.ancestors:
+    def nothing_to_choose(self) -> None:
+        """A search has ended without results, what comes next is typing."""
+        if self._pane is self._search and not self.typing:
             self.action_to_field()
 
     # News
@@ -270,8 +270,11 @@ class HomeScreen(Screen[None]):
         self.app.open_title(item.anime, self._audio(item))
 
     def on_descendant_focus(self) -> None:
-        if self._search.error:
-            self._search.update()  # the key that it names depends on the focus
+        # A click gives the focus to an empty list too, and so does Textual when the terminal
+        # window is selected again. What is typed then must not act as keys, like q for quit.
+        search = self._search
+        if self._pane is search and not (search.results or search.loading):
+            self.set_focus(self._field)
 
     # Showing
 

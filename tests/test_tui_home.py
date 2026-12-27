@@ -9,6 +9,7 @@ from itertools import pairwise
 
 import pytest
 from fakes import FRIEREN, FRIEREN_2, LENGTH, Today, on_mal, watched
+from textual import events
 from textual.geometry import Region
 from textual.screen import Screen
 from textual.widgets import Input, Static
@@ -653,6 +654,56 @@ async def test_nothing_found_quotes_the_query_and_goes_back_to_the_field(world):
         await shows(pilot, "4 ep.")
 
 
+async def test_a_click_into_the_empty_search_tab_leaves_typing_to_the_field(world):
+    async with running(world) as (pilot, app):
+        await pilot.press("5", "f", "r")
+        await pilot.click(offset=(20, 12))
+        await pilot.press("q")
+
+        assert app.is_running
+        assert app.screen.query_one("#search", Input).value == "frq"
+
+
+async def test_typing_is_text_also_when_nothing_was_found_in_another_window(world):
+    async with running(world) as (pilot, app):
+        world.site.responds.clear()
+        await search(pilot, "zzz")
+        app.post_message(events.AppBlur())  # another window of the desktop is selected
+        await pilot.pause()
+        world.site.responds.set()
+        await shows(pilot, "Nothing found")
+        app.post_message(events.AppFocus())  # where Textual puts the focus back
+        await pilot.pause()
+        await pilot.press("q")
+
+        assert app.is_running
+        assert app.screen.query_one("#search", Input).value == "q"
+
+
+async def test_a_failed_search_leaves_the_focus_in_the_field(world):
+    world.site.error = ProviderUnavailable("The site is down.")
+    async with running(world) as (pilot, app):
+        await search(pilot, "frieren")
+        await shows(pilot, "The site is down. Press enter to try again.")
+        assert focus(app) == "field"
+
+        world.site.error = None
+        await pilot.press("enter")
+        await shows(pilot, "4 ep.")
+
+
+async def test_what_is_typed_while_a_search_runs_stays_when_it_finds_nothing(world):
+    async with running(world) as (pilot, app):
+        world.site.responds.clear()
+        await search(pilot, "zzz")
+        await pilot.press("escape", *"one")  # back in the field for another title
+        world.site.responds.set()
+        await shows(pilot, "Nothing found")
+        await pilot.press("x")
+
+        assert app.screen.query_one("#search", Input).value == "onex"
+
+
 async def test_logging_out_takes_away_everything_of_the_account(world):
     airing(world)
     world.mal.listed[OSHI.mal_id] = on_mal(OSHI, listed=watched("plan_to_watch", 0))
@@ -835,8 +886,6 @@ async def test_what_cannot_be_reached_is_named_and_r_tries_again(world):
 
         world.site.error = ProviderUnavailable("Could not reach the site: refused")
         await search(pilot, "frieren")
-        await shows(pilot, "Could not reach the site: refused. Press r to try again.")
-        await pilot.press("escape")  # back in the field, where r is a letter
         await shows(pilot, "Could not reach the site: refused. Press enter to try again.")
         world.site.error = None
         await pilot.press("enter")
