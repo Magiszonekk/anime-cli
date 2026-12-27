@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 from fakes import FRIEREN, FRIEREN_2, on_mal
 from textual.screen import Screen
+from textual.widgets import Input
 from textual.widgets._toast import Toast
 from tui_fakes import screen_text, until, wait_for
 
@@ -354,6 +355,29 @@ async def test_a_sentence_says_why_there_is_no_description(
         await wait_for(pilot, sentence)
         assert anime.title in screen_text(app)  # the heading stays
         assert not app.screen.query(Toast)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [MalError("Could not reach it."), InvalidClientId("Not this one.")],
+    ids=["no connection", "wrong Client ID"],
+)
+async def test_it_names_no_key_while_a_key_would_be_typed(world, error):
+    world.mal.error = error
+    app = world.start()
+    async with app.run_test(size=(100, 24)) as pilot:
+        about = await open_about(pilot)
+        field = Input()
+        await app.screen.mount(field)
+        about.show(FRIEREN)
+        await wait_for(pilot, "Press")
+
+        field.focus()
+        await until(pilot, lambda: "Press" not in screen_text(app), "the advice to go")
+        assert f"No description. {error}" in screen_text(app)
+
+        app.screen.set_focus(None)
+        await wait_for(pilot, "Press")
 
 
 async def test_after_an_error_the_next_look_at_the_title_tries_again(world):

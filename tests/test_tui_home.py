@@ -1182,6 +1182,29 @@ async def test_r_asks_again_for_a_description_that_could_not_be_loaded(world, ke
         await until(pilot, lambda: world.mal.synopsis in described(app))
 
 
+@pytest.mark.parametrize(
+    ("client_id", "said", "advice"),
+    [
+        ("id", "No description. Could not reach MyAnimeList.", "Press r to try again."),
+        (None, "Descriptions need a valid MyAnimeList Client ID.", "Press a to enter one."),
+    ],
+)
+async def test_the_description_names_no_key_while_the_search_field_has_the_focus(
+    world, client_id, said, advice
+):
+    world.client_id = client_id
+    world.mal.error = MalError("Could not reach MyAnimeList.")
+    async with running(world, WIDE) as (pilot, app):
+        await search(pilot, "frieren")
+        await until(pilot, lambda: advice in described(app))
+        await pilot.press("escape")  # back in the field, where every letter is text
+        await until(pilot, lambda: advice not in described(app))
+        assert said in described(app)
+
+        await pilot.press("down")  # in the results again
+        await until(pilot, lambda: advice in described(app))
+
+
 async def test_the_footer_fits_80_columns(world):
     viewed(world, FRIEREN, 1, 754)
     async with running(world) as (pilot, app):

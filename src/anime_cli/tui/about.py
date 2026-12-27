@@ -8,7 +8,7 @@ from textual.containers import VerticalScroll
 from textual.content import Content
 from textual.screen import Screen
 from textual.timer import Timer
-from textual.widgets import Static
+from textual.widgets import Input, Static
 
 from anime_cli.describe import facts
 from anime_cli.mal import Details, MalTitle
@@ -72,6 +72,7 @@ class About(VerticalScroll, can_focus=False):
         self.app.titles_changed.subscribe(self, self._titles_changed)
         self.app.screen_change_signal.subscribe(self, self._screen_changed)
         self.screen.screen_layout_refresh_signal.subscribe(self, self._laid_out)
+        self.watch(self.screen, "focused", self._draw, init=False)  # see _why_not()
 
     def on_show(self) -> None:
         self._laid_out(self.screen)
@@ -139,10 +140,15 @@ class About(VerticalScroll, can_focus=False):
             return "No description: this title has no single entry on MyAnimeList."
         if details:
             return "MyAnimeList has no synopsis for this title."
+        # While an input has the focus, a named key would only be typed into it.
+        typing = self.is_attached and isinstance(self.screen.focused, Input)
         if self._problem:
-            return printable(f"No description. {explain(self._problem, 'Press r to try again.')}")
+            problem = self._problem
+            said = str(problem) if typing else explain(problem, "Press r to try again.")
+            return printable(f"No description. {said}")
         if self.app.backend.access is Access.NOTHING:
-            return "Descriptions need a valid MyAnimeList Client ID. Press a to enter one."
+            missing = "Descriptions need a valid MyAnimeList Client ID."
+            return missing if typing else f"{missing} Press a to enter one."
         return "Loading…"
 
     def _missing(self) -> Anime | None:
