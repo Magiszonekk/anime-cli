@@ -78,6 +78,10 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 Okno pod `a` prowadzi przez Client ID i logowanie, a zalogowanemu pozwala się wylogować. Po
 zalogowaniu listy odświeżają się same.
 
+Adres logowania jest zawsze widoczny, a `ctrl+y` go kopiuje, bo przeglądarka może być na innym
+komputerze. Adres, na którym skończy, można wtedy wkleić w tym samym oknie. Zamknięcie okna
+przerywa logowanie.
+
 ## Klawisze
 
 | Klawisz | Działanie |
@@ -94,6 +98,7 @@ zalogowaniu listy odświeżają się same.
 | `r` | odśwież |
 | `x` | zamknij odtwarzacz |
 | `a` | konto MAL |
+| `ctrl+y` | w oknie konta: skopiuj adres logowania |
 | `?` | pokaż wszystkie klawisze |
 | `ctrl+p` | paleta: motyw i jakość |
 | `esc` | wróć |
@@ -106,6 +111,8 @@ zalogowaniu listy odświeżają się same.
   samym tytule.
 - Brak internetu, konta albo Client ID to zwykły stan listy. W jej miejscu jest zdanie, czego
   brakuje i który klawisz to załatwia.
+- Rdzeń mówi tylko, co jest nie tak. Co z tym zrobić, dopisuje interfejs: komendy podają komendę,
+  a TUI klawisz (`backend.explain`).
 - Teksty ze stron wyświetlamy dosłownie, nigdy jako znaczniki Textuala. „[Oshi no Ko]” to
   prawdziwy tytuł.
 - Stan tytułu i odcinka mówi słowo albo liczba, kolor tylko pomaga.
