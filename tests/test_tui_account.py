@@ -854,6 +854,14 @@ async def test_a_change_of_the_account_moves_the_window_once_and_the_name_follow
         show(screen, step, *focus)
 
     monkeypatch.setattr(AccountScreen, "_show_step", show_and_note)
+    wait = login.LoginAttempt.wait
+
+    def then_slow(attempt):
+        saved = wait(attempt)  # which asks for the name before it saves
+        site.account.clear()  # from now on the name and the list are slow
+        return saved
+
+    monkeypatch.setattr(login.LoginAttempt, "wait", then_slow)
     app = start()
     async with app.run_test(size=(80, 24)) as pilot:
         await open_window(pilot, "client-id")
@@ -861,7 +869,6 @@ async def test_a_change_of_the_account_moves_the_window_once_and_the_name_follow
         await pilot.press("enter")
         await on(pilot, "log-in")
         await log_in_until_the_address(pilot)
-        site.account.clear()  # the name and the list are slow
         await allow(site, app)
         await on(pilot, "close")
         await pilot.pause()  # the first news of the new account is in
