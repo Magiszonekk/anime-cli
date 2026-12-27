@@ -44,6 +44,9 @@ class MalHandler(Handler):
             site.checks.wait(60)
         if path.startswith("/v2/users/@me") or path == TITLE:
             site.account.wait(60)
+            if site.down:
+                self.answer(503, {})
+                return
         allowed = self.headers["Authorization"] == f"Bearer access-{site.issued}"
         if path == "/v2/users/@me/animelist" and allowed:
             self.answer(200, {"data": [], "paging": {}})
@@ -69,6 +72,7 @@ class MalSite(Site):
         super().__init__()
         self.RequestHandlerClass = MalHandler
         self.checking = threading.Event()
+        self.down = False  # only the part with the account
         # Cleared to make a part of it slow.
         self.checks, self.account, self.exchanges = (threading.Event() for _ in range(3))
         self.release()
@@ -246,6 +250,11 @@ async def test_from_a_client_id_to_the_name_of_the_account(site, start, browser)
         await until(pilot, lambda: not isinstance(app.screen, AccountScreen))
         assert is_logged_in()
 
+        await open_window(pilot, "close")
+        await pilot.press("shift+tab", "enter")
+        await wait_for(pilot, "Logged out. Your history stays on this computer.")
+        assert not is_logged_in()
+
 
 @pytest.mark.parametrize(
     ("client_id", "message"),
@@ -259,6 +268,8 @@ async def test_a_wrong_client_id_stays_in_the_field(start, client_id, message):
     app = start()
     async with app.run_test(size=(80, 24)) as pilot:
         await open_window(pilot, "client-id")
+        await pilot.press("enter")
+        await wait_for(pilot, "Paste the Client ID into the field first.")
 
         await paste(pilot, client_id)
         await pilot.click("#save")
@@ -355,6 +366,8 @@ async def test_with_a_browser_on_another_computer_the_address_is_pasted(
         await wait_for(pilot, "No browser could be opened here.")
         assert browser.opened == []
 
+        await pilot.press("enter")
+        await wait_for(pilot, "Paste the address into the field first.")
         await paste(pilot, "https://myanimelist.net/")
         await pilot.press("enter")
         await wait_for(pilot, "That is not the right address.")
@@ -372,12 +385,19 @@ async def test_with_a_browser_on_another_computer_the_address_is_pasted(
 
 
 @pytest.mark.anyio
-async def test_a_login_that_fails_says_why_and_can_be_tried_again(site, start):
-    site.refuses = True
+async def test_a_login_that_fails_says_why_and_can_be_tried_again(site, start, monkeypatch):
     save_client_id()
     app = start()
     async with app.run_test(size=(80, 24)) as pilot:
         await open_window(pilot, "log-in")
+        with monkeypatch.context() as offline, socket.create_server(("127.0.0.1", 0)) as unused:
+            offline.setattr(mal, "API", f"http://127.0.0.1:{unused.getsockname()[1]}/v2/")
+            unused.close()  # nobody listens there
+            await pilot.press("enter")
+            await wait_for(pilot, "Could not reach MyAnimeList")
+        await wait_for(pilot, "Try again")
+
+        site.refuses = True
         await log_in_until_the_address(pilot)
         await allow(site, app)
 
@@ -442,7 +462,7 @@ async def test_a_login_that_mal_no_longer_accepts_is_offered_again(site, start, 
 
 
 @pytest.mark.anyio
-async def test_an_open_window_learns_that_the_login_has_run_out(site, start):
+async def test_an_open_window_learns_that_the_login_has_run_out(site, start, browser):
     save_client_id()
     save_login(site, access="revoked")
     site.issued = 2
@@ -454,8 +474,25 @@ async def test_an_open_window_learns_that_the_login_has_run_out(site, start):
 
         site.account.set()
 
-        await on(pilot, "log-in")
-        assert "MyAnimeList no longer accepts your login." in screen_text(app)
+        await wait_for(pilot, "MyAnimeList no longer accepts your login.")
+        await pilot.press("enter")  # meant for "Close" of the step before
+        await until(pilot, lambda: not isinstance(app.screen, AccountScreen))
+        assert browser.opened == []
+
+
+@pytest.mark.anyio
+async def test_the_name_is_asked_for_again_if_it_could_not_be_had(site, start):
+    save_client_id()
+    save_login(site)
+    site.down = True
+    app = start()
+    async with app.run_test(notifications=True) as pilot:
+        await wait_for(pilot, "HTTP 503")
+        site.down = False
+
+        await open_window(pilot, "close")
+
+        await wait_for(pilot, "Logged in as tester.")
 
 
 @pytest.mark.anyio
@@ -547,7 +584,17 @@ async def test_giving_up_a_login_frees_its_port_for_the_next(site, start, leave)
 
 
 @pytest.mark.anyio
-async def test_a_login_that_is_closed_while_it_gets_the_tokens_is_not_saved(site, start):
+async def test_a_login_that_is_closed_while_it_gets_the_tokens_is_not_saved(
+    site, start, monkeypatch
+):
+    ended = []
+    wait = login.LoginAttempt.wait
+
+    def waiting(attempt):
+        ended.append(wait(attempt))
+        return ended[-1]
+
+    monkeypatch.setattr(login.LoginAttempt, "wait", waiting)
     save_client_id()
     app = start()
     async with app.run_test() as pilot:
@@ -558,10 +605,10 @@ async def test_a_login_that_is_closed_while_it_gets_the_tokens_is_not_saved(site
         assert await asyncio.to_thread(site.asked_for_tokens.wait, WAIT)
 
         await pilot.press("escape")
-        site.exchanges.set()
 
-        await until(pilot, lambda: site.issued == 1)  # it did answer
-        await pilot.pause(0.1)
+        # It has given up without waiting for the tokens, so it cannot save them any more.
+        await until(pilot, lambda: ended == [False])
+        site.exchanges.set()
         assert not is_logged_in()
         assert app.backend.access is Access.PUBLIC
 
@@ -625,12 +672,17 @@ from anime_cli.tui import app as tui
 hangs_at = sys.argv[2]
 site = MalSite()
 site.point_the_program_here(setattr)
-site.asked = site.checking if hangs_at == "check" else site.asked_for_tokens
-(site.checks if hangs_at == "check" else site.exchanges).clear()
+browsed = threading.Event()
+if hangs_at == "check":
+    site.checks.clear()
+site.exchanges.clear()
+hung = {"check": site.checking, "answer": browsed, "tokens": site.asked_for_tokens}[hangs_at]
 
 def browse(url):
-    threading.Thread(target=httpx.get, args=(url,), kwargs={"follow_redirects": True},
-                     daemon=True).start()
+    browsed.set()
+    if hangs_at == "tokens":  # in the other cases the user never answers
+        threading.Thread(target=httpx.get, args=(url,), kwargs={"follow_redirects": True},
+                         daemon=True).start()
     return True
 
 os.environ["DISPLAY"] = ":0"
@@ -643,7 +695,7 @@ async def quit_while_it_hangs(pilot):
     while getattr(pilot.app.focused, "id", None) != "log-in":
         await pilot.pause(0.01)
     await pilot.press("enter")
-    while not site.asked.is_set():
+    while not hung.is_set():
         await pilot.pause(0.01)
     Path(sys.argv[3]).write_text(str(time.time()))
     await pilot.press("ctrl+q")
@@ -656,7 +708,7 @@ sys.exit(tui.run(History()))
 """
 
 
-@pytest.mark.parametrize("hangs_at", ["check", "tokens"])
+@pytest.mark.parametrize("hangs_at", ["check", "answer", "tokens"])
 def test_quitting_does_not_wait_for_a_login(tmp_path, hangs_at):
     program = tmp_path / "program.py"
     program.write_text(PROGRAM)

@@ -40,8 +40,8 @@ OFFER = (
 
 PASTE = "If the page after that does not load, copy its address and paste it here:"
 WRONG_ADDRESS = (
-    "That is not the right address. Allow access on the page above, then paste the whole "
-    f"address the browser ends up at. It starts with {REDIRECT_URL}"
+    "That is not the right address. The right one is where your browser ends up after you "
+    f"have allowed access, and it starts with {REDIRECT_URL}"
 )
 
 
@@ -262,6 +262,8 @@ class AccountScreen(ModalScreen[None]):
             message = "MyAnimeList no longer accepts your login." if expired else note
             self._offer_login(message, error=expired)
         else:
+            if self.app.backend.user_name is None:
+                self.app.load_list()  # the name comes with it, also after a failed load
             self._show_name()
             self._say("#account-message", note)
             self._show_step("account", "#account .close")  # not to log out by chance
@@ -303,19 +305,24 @@ class AccountScreen(ModalScreen[None]):
     def _titles_changed(self, _: None) -> None:
         if self._attempt is not None:
             return  # the login says itself how it ends
-        if self.app.backend.access is not self._access:
-            self._show_access()
-        else:
+        if self.app.backend.access is self._access:
             self._show_name()
+            return
+        self._show_access()
+        self._hold_back_login()  # an enter meant for the step before must not start one
 
     # The Client ID
 
     def _save_client_id(self) -> None:
         if self._checking:
             return
+        value = self.query_one("#client-id", Input).value
+        if not value.strip():
+            self._say("#client-message", "Paste the Client ID into the field first.")
+            self.query_one("#client-id").focus()
+            return
         self._checking = True
         self._say("#client-message", "Checking with MyAnimeList…")
-        value = self.query_one("#client-id", Input).value
         # The job is the app's, so that an ID that gets saved is used also if the window is
         # closed by then.
         work = partial(_saving, "the Client ID", partial(save_client_id, value))
@@ -387,7 +394,11 @@ class AccountScreen(ModalScreen[None]):
         login = self._attempt and self._attempt.login
         if login is None:
             return
-        if login.paste(self.query_one("#pasted", Input).value):
+        address = self.query_one("#pasted", Input).value
+        if not address.strip():
+            self._say("#login-message", "Paste the address into the field first.")
+            self.query_one("#pasted").focus()
+        elif login.paste(address):
             self._say("#login-message", "Logging in…")
         else:
             self._say("#login-message", WRONG_ADDRESS, error=True)
@@ -425,8 +436,12 @@ class AccountScreen(ModalScreen[None]):
             return
         self.app.account_changed()
         self._show_access("Logged out. Your history stays on this computer.")
-        # Not on "Log in", a second enter would open the browser.
-        self.query_one("#offer .close").focus()
+        self._hold_back_login()  # a second enter must not start one
+
+    def _hold_back_login(self) -> None:
+        """Keep the focus off "Log in" where the user has not asked for that step."""
+        if self._access is Access.PUBLIC:
+            self.query_one("#offer .close").focus()
 
 
 def _saving[T](what: str, work: Callable[[], T]) -> T:
