@@ -111,7 +111,7 @@ class TitleScreen(Screen[None]):
         self._details: Details | None = None
         self._describing: background.Job | None = None
         self._marked: float | None = None  # the episode whose row says "playing"
-        self._before: Progress | None = None  # its progress when that began
+        self._before: dict[float, Progress | None] = {}  # what each had when it began to play
         # Kept here, because news can still arrive while the screen is being closed.
         self._listed = Static(id="listed", markup=False)
         self._facts = Static(id="facts", markup=False)
@@ -268,7 +268,7 @@ class TitleScreen(Screen[None]):
         watched = status.watched if status else 0
         marked = self._playing_episode()
         if marked is not None and marked != self._marked:
-            self._before = progress.get(marked)
+            self._before[marked] = progress.get(marked)
         self._marked = marked
         return [
             _row(
@@ -379,7 +379,7 @@ class TitleScreen(Screen[None]):
         self._show()
         progress = ended.progress
         # The old one comes back when a second viewing was too short to be saved.
-        if progress is None or not progress.finished or progress == self._before:
+        if progress is None or not progress.finished or progress == self._before.get(number):
             return
         following = session.after(number)
         # Not when it has started anew meanwhile, for example with the other audio.
