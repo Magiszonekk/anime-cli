@@ -188,6 +188,8 @@ class Tracker:
         """Put an episode on the list, unless the account is switched before that."""
         status, total = login.account.progress(mal_id)
         login.failure = None
+        if account_since() > viewing.updated_at:
+            return  # another program has logged in to another account meanwhile
         own = status is not None and status.updated_at == login.written.get(mal_id)
         if not own and _set_aside(status, viewing.updated_at):
             return  # what the user has decided there since then stands

@@ -550,6 +550,25 @@ def test_an_episode_finished_after_the_switch_is_sent_although_a_higher_one_wait
     assert history.unsent() == []
 
 
+def test_a_login_as_somebody_else_during_a_send_keeps_the_episode_off_their_list(
+    tracker, history, account, monkeypatch
+):
+    since = [0.0]
+    monkeypatch.setattr(tracker_module, "account_since", lambda: since[0])
+    history.record(FRIEREN, 5, LENGTH, LENGTH)
+    answer = account.progress
+
+    def progress(mal_id, timeout=None):
+        since[0] = time.time()  # the request already goes out with the new login
+        return answer(mal_id, timeout)
+
+    account.progress = progress
+
+    assert tracker.send()
+    assert account.updates == []
+    assert history.unsent() == []
+
+
 def test_without_another_account_an_episode_started_again_is_still_sent(tracker, history, account):
     history.record(FRIEREN, 5, LENGTH, LENGTH)
     history.record(FRIEREN, 5, 600, LENGTH)
