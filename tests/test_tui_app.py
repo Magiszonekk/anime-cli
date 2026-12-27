@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -111,6 +112,9 @@ class Playback:
         self.stops += 1
         self.playing = None
         self.changed.publish(None)
+
+    def let_go(self):
+        pass
 
     def close(self):
         self.closed += 1
@@ -972,6 +976,35 @@ def test_run_closes_the_player_and_the_backend_which_closes_the_provider(ending,
     assert (app.playback.closed, app.backend.closed) == (1, 1)
     assert "provider closed" not in ending
     assert ending["left behind"]
+
+
+def test_run_puts_the_signal_handlers_back_and_leaves_no_alarm(ending, monkeypatch):
+    """What runs after it, like a renewal of the login, may take longer than the alarm."""
+    missed = []
+
+    def before(signum, frame):
+        missed.append(signum)
+
+    original = tui.AnimeApp.run
+
+    async def terminate(pilot):
+        signal.raise_signal(signal.SIGTERM)
+        if missed:  # or the test would never end
+            await pilot.press("q")
+
+    monkeypatch.setattr(
+        tui.AnimeApp, "run", lambda app: original(app, headless=True, auto_pilot=terminate)
+    )
+    replaced = {each: signal.signal(each, before) for each in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        status = tui.run(None)
+
+        assert (status, missed) == (0, [])
+        assert [signal.getsignal(each) for each in replaced] == [before, before]
+        assert signal.alarm(0) == 0
+    finally:
+        for signum, handler in replaced.items():
+            signal.signal(signum, handler)
 
 
 def test_run_cleans_up_after_a_crash_and_returns_1(ending, monkeypatch, capsys):

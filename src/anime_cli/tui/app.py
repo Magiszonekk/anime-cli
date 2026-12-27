@@ -21,7 +21,9 @@ The keys x, a, q and ? work on every screen, so screens do not use them. Give yo
 description, also those with show=False: the view under ? only lists keys that have one.
 """
 
-from collections.abc import Iterable
+import signal
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from functools import partial
 
 from rich.traceback import Traceback
@@ -52,6 +54,8 @@ from anime_cli.tui.title import TitleScreen
 QUALITIES = {"Best": None, "1080p": 1080, "720p": 720, "480p": 480, "360p": 360}
 # Do nothing on a screen with only one widget to focus.
 FOCUS_MOVES = {"app.focus_next", "app.focus_previous"}
+# Seconds that the program gets to end after a signal, before it is ended the hard way.
+SIGNAL_TIMEOUT = 5
 
 
 class AnimeApp(App[None]):
@@ -105,6 +109,8 @@ class AnimeApp(App[None]):
         self.titles_changed = Signal(self, "titles_changed")
         self._list_job: background.Job | None = None
         self._playing = False
+        self._is_up = False  # whether the first screen has been shown
+        self._asked_to_leave = False
         self.settings = Settings.load()
         # The backend reports from worker threads, also from ones that outlive the interface.
         report = partial(background.hand_over, self, self.notify)
@@ -119,6 +125,20 @@ class AnimeApp(App[None]):
         self.watch(self, "theme", self._theme_chosen, init=False)
         self.screen_change_signal.subscribe(self, self._screen_changed)
         self.load_list()
+
+    def on_ready(self) -> None:
+        self._is_up = True
+        if self._asked_to_leave:
+            self.exit()
+
+    def leave(self) -> None:
+        """Exit, or as soon as that is possible.
+
+        Textual fails with a traceback when it is told to while it builds its first screen.
+        """
+        self._asked_to_leave = True
+        if self._is_up:
+            self.exit()
 
     @property
     def list_loading(self) -> bool:
@@ -403,11 +423,34 @@ def run(history: History) -> int:
     background.leave_behind()
     # The backend closes the provider, and not under a request that is still running.
     app = AnimeApp(history, default_provider())
-    try:
-        app.run()
-    finally:
+    with _ended_by_signals(app):
         try:
-            app.playback.close()
+            app.run()
         finally:
-            app.backend.close()
+            try:
+                app.playback.close()
+            finally:
+                app.backend.close()
     return app.return_code or 0
+
+
+@contextmanager
+def _ended_by_signals(app: AnimeApp) -> Iterator[None]:
+    """Let SIGTERM, and the SIGHUP of a closed terminal window, end the program like q does."""
+
+    def leave(signum: int, frame: object) -> None:
+        # A terminal that takes no more output blocks the interface for good.
+        signal.alarm(SIGNAL_TIMEOUT)
+        app.playback.let_go()  # at once, also while the interface is stuck
+        if app._loop is None:  # not running yet
+            app.leave()
+        else:  # it may be asleep, and nothing else here is sure to wake it
+            app._loop.call_soon_threadsafe(app.leave)
+
+    replaced = {each: signal.signal(each, leave) for each in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        signal.alarm(0)  # what still runs after this may take longer
+        for signum, handler in replaced.items():
+            signal.signal(signum, handler)

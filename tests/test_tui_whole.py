@@ -1,11 +1,25 @@
 """The app, the backend, the playback and the history working together."""
 
+import fcntl
+import os
+import pty
+import select
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import time
+from pathlib import Path
+
 import pytest
 from fakes import FRIEREN
 from tui_fakes import until, wait_for
 
+from anime_cli.history import History
 from anime_cli.mal import LoginRequired, MalError
 from anime_cli.models import Audio
+from anime_cli.tui import app as tui
 
 
 @pytest.mark.anyio
@@ -79,3 +93,177 @@ async def test_a_login_that_runs_out_during_an_episode_names_the_key_that_helps(
             "MyAnimeList wants you to log in again. Press a to do it. "
             "Your progress is saved and will be sent later."
         )
+
+
+# The whole program in a terminal of its own, over stand-ins for the site and mpv.
+SIGNALLED = """
+import fcntl, sys, termios
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from fakes import FRIEREN, FakeSite
+
+from anime_cli import player
+from anime_cli.history import History
+from anime_cli.tui import app
+
+
+def play(streams, title, start, on_progress, on_stream, on_pause, on_picture, stop=None):
+    on_stream(streams[0])
+    on_progress(start + 1, 1440.0)
+    on_progress(start + 300, 1440.0)  # the viewer jumps and pauses, nothing more is reported
+    on_picture()
+    on_pause(True)
+    stop.wait()
+    Path(sys.argv[2]).touch()  # the player is closed
+    return player.Ending.STOPPED
+
+
+if "stalling" in sys.argv:  # much output, and less patience than usual
+    ready = app.AnimeApp.on_ready
+
+    def chatter(self):
+        ready(self)
+        self.set_interval(0.01, self.screen.refresh)
+
+    app.AnimeApp.on_ready = chatter
+    app.SIGNAL_TIMEOUT = 1
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)  # so that the program feels when the terminal is closed
+player.play = play
+app.default_provider = FakeSite
+with History() as history:
+    history.record(FRIEREN, 1, 100.0, 1440.0)
+    sys.exit(app.run(history))
+"""
+
+
+class Terminal:
+    """The program above in a terminal of 80x24. ``output`` is what it has written so far."""
+
+    def __init__(self, tmp_path, *options):
+        self.player_closed = tmp_path / "player closed"
+        self.output = b""
+        self.main, second = pty.openpty()
+        fcntl.ioctl(second, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        package = str(Path(tui.__file__).parents[2])
+        path = os.pathsep.join(filter(None, [package, os.environ.get("PYTHONPATH")]))
+        here = str(Path(__file__).parent)
+        self.process = subprocess.Popen(
+            [sys.executable, "-c", SIGNALLED, here, str(self.player_closed), *options],
+            stdin=second,
+            stdout=second,
+            stderr=second,
+            env={**os.environ, "PYTHONPATH": path, "TERM": "xterm-256color"},
+            start_new_session=True,
+        )
+        os.close(second)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.process.kill()
+        self.process.wait()
+        self.close()
+
+    def close(self):
+        """Like closing the window of the terminal."""
+        if self.main is not None:
+            os.close(self.main)
+            self.main = None
+
+    def _read(self):
+        if self.main is not None and select.select([self.main], [], [], 0.02)[0]:
+            try:
+                self.output += os.read(self.main, 65536)
+            except OSError:  # the program has let go of it
+                time.sleep(0.02)
+
+    def read_until(self, text):
+        deadline = time.monotonic() + 20
+        while text not in self.output:
+            assert time.monotonic() < deadline, self.output[-600:]
+            self._read()
+
+    def play(self):
+        """Play the next episode and wait until it is paused."""
+        self.read_until(b"Frieren")
+        os.write(self.main, b"p")
+        self.read_until(b"paused")
+
+    def wait(self):
+        """Wait for the program to end, while reading what it writes."""
+        deadline = time.monotonic() + 20
+        while self.process.poll() is None:
+            assert time.monotonic() < deadline, "the program did not end"
+            self._read() if self.main is not None else time.sleep(0.02)
+        for _ in range(5):
+            self._read()
+        return self.process.returncode
+
+    def is_restored(self):
+        """Whether the terminal is as it was before the program started."""
+        modes = [(b"\x1b[?1049", b"l"), (b"\x1b[?25", b"h"), (b"\x1b[?1003", b"l")]
+        lines = termios.tcgetattr(self.main)[3]
+        return bool(lines & termios.ECHO and lines & termios.ICANON) and all(
+            self.output.rfind(mode + off)
+            > self.output.rfind(mode + (b"h" if off == b"l" else b"l"))
+            for mode, off in modes
+        )
+
+
+def saved_position():
+    with History() as history:
+        return history.progress(FRIEREN)[1].position
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP], ids=["SIGTERM", "SIGHUP"])
+def test_a_signal_saves_the_position_closes_the_player_and_restores_the_terminal(signum, tmp_path):
+    with Terminal(tmp_path) as terminal:
+        terminal.play()
+
+        terminal.process.send_signal(signum)
+
+        assert terminal.wait() == 0
+        assert terminal.is_restored()
+    assert terminal.player_closed.exists()
+    assert saved_position() == 400
+
+
+def test_closing_the_terminal_window_saves_the_position_and_closes_the_player(tmp_path):
+    with Terminal(tmp_path) as terminal:
+        terminal.play()
+
+        terminal.close()
+
+        terminal.wait()  # the status says nothing, nobody can read what Python has left to write
+    assert terminal.player_closed.exists()
+    assert saved_position() == 400
+
+
+@pytest.mark.parametrize(
+    "shown", [b"\x1b[?1049h", b"Frieren"], ids=["while it starts", "while nothing happens"]
+)
+def test_a_signal_ends_the_program_also_when_nothing_plays(shown, tmp_path):
+    with Terminal(tmp_path) as terminal:
+        terminal.read_until(shown)
+        if shown == b"Frieren":
+            for _ in range(50):  # until the interface has nothing left to do
+                terminal._read()
+
+        terminal.process.send_signal(signal.SIGTERM)
+
+        assert terminal.wait() == 0
+        assert terminal.is_restored()
+
+
+def test_a_signal_ends_the_program_and_its_player_when_the_terminal_takes_no_output(tmp_path):
+    with Terminal(tmp_path, "stalling") as terminal:
+        terminal.play()
+        time.sleep(2)  # nothing is read any more, so the interface gets stuck writing
+
+        terminal.process.send_signal(signal.SIGTERM)
+
+        assert terminal.process.wait(timeout=10) == -signal.SIGALRM
+    assert terminal.player_closed.exists()
+    assert saved_position() == 400
