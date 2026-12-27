@@ -1130,6 +1130,10 @@ async def test_a_refused_client_id_is_not_taken_for_a_missing_login(world):
 
     world.mal.season = refused
     async with running(world) as (pilot, app):
+        world.mal.error = MalError("Could not reach MyAnimeList: timed out.")
+        await pilot.press("2")  # which now has an older error of its own
+        await shows(pilot, "Press r to try again.")
+        world.mal.error = None
         await pilot.press("3")
         await shows(pilot, "does not accept the Client ID")
         for key in "24":

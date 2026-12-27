@@ -163,9 +163,11 @@ class NewPane(Pane):
         return rows
 
     def why_empty(self) -> str:
-        if self._error is not None:
-            return explain(self._error, _RETRY)
         access = self.app.backend.access
+        # Without the access an older failure to reach the site is not the point any more.
+        error = self._error
+        if error and (access is Access.ACCOUNT or isinstance(error, _ACCESS_ERRORS)):
+            return explain(error, _RETRY)
         if access is Access.NOTHING:  # also somebody who is logged in
             return "New episodes need a valid MyAnimeList Client ID. Press a to enter one."
         if access is Access.PUBLIC:
