@@ -105,6 +105,7 @@ class Session:
             position: float | None = None  # stays None until mpv tells where it is
             duration: float | None = None
             saved_at = time.monotonic()
+            paused = False
 
             def save() -> None:
                 nonlocal saved_at
@@ -115,9 +116,17 @@ class Session:
             def progressed(new_position: float, new_duration: float | None) -> None:
                 nonlocal position, duration
                 position, duration = new_position, new_duration
-                if time.monotonic() - saved_at >= SAVE_INTERVAL:
+                # Paused, a new position comes from a jump, and nothing may follow it.
+                if paused or time.monotonic() - saved_at >= SAVE_INTERVAL:
                     save()
                 on_progress(new_position, new_duration)
+
+            def pause_changed(now_paused: bool) -> None:
+                nonlocal paused
+                paused = now_paused
+                if paused:
+                    save()  # the next position may be hours away
+                on_pause(now_paused)
 
             try:
                 ending = player.play(
@@ -126,7 +135,7 @@ class Session:
                     start=start,
                     on_progress=progressed,
                     on_stream=on_stream,
-                    on_pause=on_pause,
+                    on_pause=pause_changed,
                     on_picture=on_picture,
                     stop=stop,
                 )

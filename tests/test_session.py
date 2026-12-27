@@ -164,3 +164,26 @@ def test_up_next_counts_what_was_watched_elsewhere(site, history, tracker):
     tracker.listed = watched("watching", 2)
 
     assert Session(site, history, tracker, FRIEREN).up_next().number == 2.5
+
+
+def test_a_pause_and_a_jump_while_paused_are_saved_at_once(session, history, monkeypatch):
+    saved = []
+
+    def note():
+        progress = history.progress(FRIEREN).get(1)
+        saved.append(progress and progress.position)
+
+    def play(streams, title, start, on_progress, on_pause, **kwargs):
+        on_progress(600, LENGTH)
+        note()  # too soon after the start for the regular save
+        on_pause(True)
+        note()
+        on_progress(900, LENGTH)  # the viewer jumps
+        note()
+        return player.Ending.STOPPED
+
+    monkeypatch.setattr(player, "play", play)
+
+    session.play(session.episode(1))
+
+    assert saved == [None, 600, 900]
