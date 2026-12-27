@@ -83,6 +83,10 @@ class AnimeApp(App[None]):
     CommandPalette:ansi > .command-palette--help-text {
         text-style: not dim not bold;
     }
+    /* Notifications stay above the PlaybackBar, one line that is there while playing. */
+    .-playing ToastRack {
+        margin-bottom: 2;
+    }
     """
 
     backend: Backend
@@ -269,9 +273,12 @@ class AnimeApp(App[None]):
         self._list_loaded(None)
 
     def _playback_changed(self, playing: Playing | None) -> None:
-        # Published a few times a second, the footer only cares about the start and the end.
+        # Published a few times a second, only the start and the end matter here.
         if (playing is not None) != self._playing:
             self._playing = playing is not None
+            self.set_class(self._playing, "-playing")
+            for screen in self.screen_stack:  # set_class() restyles only the screen on top
+                self.stylesheet.update(screen)
             self.refresh_bindings()
 
     def _episode_ended(self, _: Ended) -> None:

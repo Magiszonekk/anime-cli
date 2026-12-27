@@ -163,11 +163,13 @@ async def test_nothing_is_called_once_the_job_is_cancelled_or_its_owner_gone(own
     async with Small().run_test() as pilot:
         window = Window()
         await pilot.app.push_screen(window)
+        await pilot.pause()  # nothing of this is left to do when the result arrives
         panel = window.query_one(Panel)
         owners = {"app": pilot.app, "screen": window, "widget": panel}
         job = background.run(owners[owner], work, done.append, failed.append)
 
         work.finish()
+        await asyncio.sleep(0)  # the result now waits in the interface's queue
         if event == "cancel":
             job.cancel()
         elif event == "remove the widget":

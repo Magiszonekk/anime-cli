@@ -573,6 +573,22 @@ async def test_the_keys_of_a_table_are_listed_with_what_they_do(cursor, sideways
 
 
 @pytest.mark.anyio
+async def test_keys_that_a_screen_has_switched_off_are_not_listed(monkeypatch):
+    def check_action(screen, action, parameters):
+        return action != "dub"
+
+    monkeypatch.setattr(Home, "check_action", check_action)
+    app = make_app()
+    async with app.run_test() as pilot:
+        app.screen._bindings.bind("d", "dub", "Dub")
+        app.screen._bindings.bind("r", "reload", "Refresh")
+
+        await pilot.press("question_mark")
+
+        assert listed_keys(app)["Here"] == {"Refresh": "r"}
+
+
+@pytest.mark.anyio
 async def test_tab_is_listed_where_there_is_something_to_move_between():
     app = make_app()
     async with app.run_test() as pilot:
@@ -692,6 +708,38 @@ async def test_notifications_are_literal_text():
             "[@click=quit]a[/]",
             "two\nlines]52;c;ZXZpbA==",
         ]
+
+
+@pytest.mark.anyio
+async def test_notifications_leave_the_line_of_the_playback_bar_free():
+    app = make_app()
+    async with app.run_test(notifications=True) as pilot:
+
+        def rows_below():
+            shown = app.screen.query(Toast)
+            return app.size.height - shown.last().region.bottom if shown else None
+
+        app.notify("Sent later.")
+        await until(pilot, lambda: rows_below() == 1)  # the footer
+
+        app.playback.start()
+        await until(pilot, lambda: rows_below() == 2)  # the bar and the footer
+
+        app.open_title(FRIEREN)  # every screen shows the notifications anew
+        await until(pilot, lambda: rows_below() == 2)
+
+        app.playback.stop()  # and the screen below hears of it too
+        await until(pilot, lambda: rows_below() == 1)
+        app.pop_screen()
+        await pilot.pause()
+        assert rows_below() == 1
+
+        app.open_title(FRIEREN)
+        await pilot.pause()
+        app.playback.start()
+        await pilot.pause()
+        app.pop_screen()
+        await until(pilot, lambda: rows_below() == 2)
 
 
 @pytest.mark.anyio
