@@ -15,6 +15,7 @@ from anime_cli.models import Anime, Audio
 from anime_cli.providers import ProviderUnavailable
 from anime_cli.tui.about import About
 from anime_cli.tui.account import AccountScreen
+from anime_cli.tui.app import KeysScreen
 from anime_cli.tui.browser import Browser, Tone
 from anime_cli.tui.home import HomeScreen
 from anime_cli.tui.title import TitleScreen
@@ -880,6 +881,38 @@ async def test_news_in_an_unselected_window_leaves_the_focus_in_the_filter(world
         pilot.app.post_message(events.AppFocus())
 
         await until(pilot, lambda: screen.focused is filter_input)
+
+
+@pytest.mark.parametrize("size", [NARROW, WIDE])
+async def test_the_window_of_keys_works_on_a_title_without_episodes(world, monkeypatch, size):
+    scrolled = []
+    monkeypatch.setattr(About, "scroll_text", lambda about, direction: scrolled.append(direction))
+    world.site.numbers = []
+    world.site.responds.clear()
+    async with world.start().run_test(size=size) as pilot:
+        pilot.app.open_title(FRIEREN)
+        await wait_for(pilot, "Loading…")
+        screen = pilot.app.screen
+        await pilot.press("question_mark")  # while the list still has the focus
+        await until(pilot, lambda: isinstance(pilot.app.screen, KeysScreen))
+        world.site.responds.set()
+        await until(pilot, lambda: screen.has_class("-empty"))
+        await pilot.press("escape")
+        await until(pilot, lambda: pilot.app.screen is screen)
+        assert screen.focused is None  # not given back to the list that is gone
+
+        await pilot.press("question_mark")
+        await until(pilot, lambda: isinstance(pilot.app.screen, KeysScreen))
+        here = {text for _, text in pilot.app.screen.sections["Here"]}
+        scrolling = {"Scroll description down", "Scroll description up"}
+        assert here == {"Dub", "Back", "Refresh"} | scrolling
+        await pilot.press("question_mark")
+        await until(pilot, lambda: pilot.app.screen is screen)
+        assert screen.focused is None
+
+        await pilot.press("J", "K", "escape")  # the keys of the screen work again
+        await until(pilot, lambda: isinstance(pilot.app.screen, HomeScreen))
+        assert scrolled == [1, -1]
 
 
 # Failures and refreshing
