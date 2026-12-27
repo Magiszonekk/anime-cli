@@ -107,7 +107,7 @@ class HomeScreen(Screen[None]):
         self._access = Access.NOTHING  # as of the latest news about the titles
         self._unfinished = UnfinishedPane(self)
         self._new = NewPane(self)
-        self._season = SeasonPane(self, date.today())
+        self._season = SeasonPane(self, date.today)  # not the date, it moves on
         self._lists = ListsPane(self)
         self._search = SearchPane(self)
         self._panes = (self._unfinished, self._new, self._season, self._lists, self._search)
@@ -174,6 +174,7 @@ class HomeScreen(Screen[None]):
     def updated(self, pane: Pane) -> None:
         """The list of a pane shows something else now."""
         if pane is self._pane:
+            self._show_choices()  # the calendar can have moved them on
             self._describe()
 
     def load_list(self) -> None:
@@ -227,7 +228,6 @@ class HomeScreen(Screen[None]):
 
     def action_step(self, step: int) -> None:
         self._pane.step(step)
-        self._show_choices()
 
     def action_reload(self) -> None:
         self._pane.reload()

@@ -5,6 +5,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import date
 from itertools import pairwise
 
 import pytest
@@ -39,6 +40,16 @@ APOTHECARY = Anime(
 )  # fmt: skip
 OSHI = Anime("fake", "oshi", "[Oshi no Ko]", mal_id=52034, kind="TV", year=2026, episode_count=11)
 MUSHOKU = Anime("fake", "mushoku", "Mushoku Tensei", mal_id=39535, kind="TV", year=2027)
+
+
+class Calendar(date):
+    """A day that can be moved on while the program runs."""
+
+    day = (2026, 12, 31)
+
+    @classmethod
+    def today(cls):
+        return cls(*cls.day)
 
 
 class Described(About):
@@ -567,6 +578,58 @@ async def test_an_old_failure_of_new_does_not_outlast_the_account(world):
         world.mal.logged_in = True
         app.account_changed()
         await shows(pilot, "episodes 2.5 to 3")
+
+
+async def test_the_season_tab_goes_on_with_the_calendar(world, monkeypatch):
+    monkeypatch.setattr(home, "date", Calendar)
+    seasons(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "8.91")
+        monkeypatch.setattr(Calendar, "day", (2027, 1, 1))
+        await pilot.press("r")  # on the tab that is shown
+        await shows(pilot, "Mushoku Tensei")
+        assert "Fall 2026   [ Winter 2027 ]   Spring 2027" in screen_text(app)
+
+        monkeypatch.setattr(Calendar, "day", (2027, 4, 1))
+        await pilot.press("1", "3")  # on coming back to it
+        await shows(pilot, "No shows are listed for Spring 2027.")
+        assert "Winter 2027   [ Spring 2027 ]   Summer 2027" in screen_text(app)
+
+
+async def test_a_season_that_is_loaded_already_becomes_the_current_one(world, monkeypatch):
+    monkeypatch.setattr(home, "date", Calendar)
+    seasons(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "8.91")
+        await pilot.press("right")
+        await shows(pilot, "Mushoku Tensei")
+        await pilot.press("left", "1")
+        monkeypatch.setattr(Calendar, "day", (2027, 1, 1))
+        await pilot.press("3")
+
+        assert "[ Winter 2027 ]" in screen_text(app)
+        assert titles(app) == ["Mushoku Tensei"]
+        assert world.mal.asked == [FALL, WINTER]
+
+
+async def test_a_season_the_user_went_to_stays_when_the_calendar_moves_on(world, monkeypatch):
+    monkeypatch.setattr(home, "date", Calendar)
+    seasons(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("3", "left")
+        await shows(pilot, "No shows are listed for Summer 2026.")
+        monkeypatch.setattr(Calendar, "day", (2027, 1, 1))
+        await pilot.press("1", "3", "r")
+        await shows(pilot, "No shows are listed for Summer 2026.")
+        assert "[ Summer 2026 ]" in screen_text(app)
+
+        await pilot.press("right", "right")  # to what is the current season by now
+        await shows(pilot, "Mushoku Tensei")
+        monkeypatch.setattr(Calendar, "day", (2027, 4, 1))
+        await pilot.press("r")  # which it goes on following
+        await shows(pilot, "No shows are listed for Spring 2027.")
 
 
 async def test_a_season_is_asked_for_only_where_the_user_stops(world, monkeypatch):

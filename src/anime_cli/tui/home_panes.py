@@ -5,7 +5,7 @@ now, so it can be called after any change, and the cursor stays on its title.
 """
 
 from calendar import month_abbr
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from functools import partial
@@ -15,7 +15,15 @@ from textual.timer import Timer
 
 from anime_cli.describe import episode_range, out_of, season_name, viewing
 from anime_cli.library import Title
-from anime_cli.mal import Airing, InvalidClientId, ListState, LoginRequired, MalTitle, season_at
+from anime_cli.mal import (
+    SEASONS,
+    Airing,
+    InvalidClientId,
+    ListState,
+    LoginRequired,
+    MalTitle,
+    season_at,
+)
 from anime_cli.models import Anime, Audio, Episode
 from anime_cli.tui import background
 from anime_cli.tui.backend import Access, NewEpisodes, explain
@@ -225,18 +233,16 @@ class NewPane(Pane):
 class SeasonPane(Pane):
     name = "Season"
 
-    def __init__(self, screen: "HomeScreen", today: date) -> None:
+    def __init__(self, screen: "HomeScreen", today: Callable[[], date]) -> None:
         super().__init__(screen)
         self._today = today
-        self._offset = 0  # seasons from the current one
+        # None while the user follows the current season, which becomes another one with time.
+        self._chosen: tuple[int, str] | None = None
+        self.season = season_at(today())  # the one on the screen
         self._known: dict[tuple[int, str], list[MalTitle]] = {}
         self._jobs: dict[tuple[int, str], background.Job] = {}
         self._error: Exception | None = None  # about the season that is shown
         self._delay: Timer | None = None  # runs while the user goes through the seasons
-
-    @property
-    def season(self) -> tuple[int, str]:
-        return season_at(self._today, self._offset)
 
     @property
     def loading(self) -> bool:
@@ -257,10 +263,14 @@ class SeasonPane(Pane):
         return ""  # it is asked for when the tab is opened
 
     def load_missing(self) -> None:
+        turned = self._turn()
         if self.season not in self._known and self._error is None and self._delay is None:
             self._load()
+        elif turned:
+            self.update()
 
     def reload(self) -> None:
+        self._turn()
         self._stop_delay()
         if self.app.backend.access is Access.NOTHING and self.rows():
             self.app.notify(_NEEDS_CLIENT_ID, severity="error")
@@ -273,11 +283,12 @@ class SeasonPane(Pane):
         self.update()
 
     def choices(self) -> tuple[list[str], int]:
-        around = (season_at(self._today, self._offset + step) for step in (-1, 0, 1))
+        around = (_neighbour(self.season, step) for step in (-1, 0, 1))
         return [season_name(*season) for season in around], 1
 
     def step(self, step: int) -> None:
-        self._offset += step
+        self.season = _neighbour(self.season, step)
+        self._chosen = None if self.season == season_at(self._today()) else self.season
         self._error = None
         self._stop_delay()
         missing = self.season not in self._known and self.season not in self._jobs
@@ -285,6 +296,16 @@ class SeasonPane(Pane):
             self._delay = self.screen.set_timer(SEASON_DELAY, self._delay_over)
         self.browser.show_message("")  # another season starts at its top
         self.update()
+
+    def _turn(self) -> bool:
+        """Go on to the current season if the user follows it and it is another one by now."""
+        season = self._chosen or season_at(self._today())
+        if season == self.season:
+            return False
+        self.season = season
+        self._error = None
+        self.browser.show_message("")  # another season starts at its top
+        return True
 
     def _delay_over(self) -> None:
         self._delay = None
@@ -428,6 +449,11 @@ class SearchPane(Pane):
         self.update()
         if not self.results:
             self.screen.nothing_to_choose()
+
+
+def _neighbour(season: tuple[int, str], step: int) -> tuple[int, str]:
+    year, name = season
+    return season_at(date(year, 3 * SEASONS.index(name) + 1, 1), step)
 
 
 def lost_access(access: Access) -> str:
