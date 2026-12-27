@@ -23,20 +23,27 @@ def client_id_path() -> Path:
 
 
 def load_client_id() -> str | None:
-    """Return the saved Client ID, None when there is none."""
+    """Return the saved Client ID, None when there is none.
+
+    A file with something else in it counts as none, it must not end up in an error message.
+    """
     path = client_id_path()
-    client_id = path.read_text().strip() if path.exists() else ""
-    return client_id or None
+    client_id = path.read_text(errors="replace").strip() if path.exists() else ""
+    return client_id if _could_be_one(client_id) else None
 
 
 def save_client_id(client_id: str) -> None:
     """Check a Client ID and save it. Raises ``InvalidClientId`` if MyAnimeList does not know it."""
     client_id = client_id.strip()
-    if not (client_id.isascii() and client_id.isalnum()):  # nothing else may go into a header
+    if not _could_be_one(client_id):
         raise InvalidClientId("A Client ID is made of letters and digits only.")
     with MyAnimeList(client_id) as mal:
         mal.check_client_id()
     write_private(client_id_path(), client_id)
+
+
+def _could_be_one(client_id: str) -> bool:
+    return client_id.isascii() and client_id.isalnum()  # nothing else may go into a header
 
 
 def get_client_id() -> str:

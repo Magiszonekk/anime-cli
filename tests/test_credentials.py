@@ -77,7 +77,16 @@ def test_nothing_is_saved_without_a_client_id(typed):
 
 
 @pytest.mark.parametrize(
-    ("content", "client_id"), [(None, None), ("", None), (" \n", None), (f"{GOOD}\n", GOOD)]
+    ("content", "client_id"),
+    [
+        (None, None),
+        ("", None),
+        (" \n", None),
+        (f"{GOOD}\n", GOOD),
+        (f"{GOOD}\nsecond-line\n", None),
+        ("abc-123", None),
+        ("żółw", None),
+    ],
 )
 def test_loading_the_client_id(content, client_id):
     if content is not None:
@@ -124,6 +133,22 @@ def test_client_id_that_cannot_be_checked_is_not_saved(monkeypatch, typed):
             attempt()
         assert caught.type is MalError
     assert load_client_id() is None
+
+
+def test_client_id_file_of_other_bytes_counts_as_none():
+    write_private(client_id_path(), "")
+    client_id_path().write_bytes(b"\xff\xfe\x00")
+
+    assert load_client_id() is None
+
+
+def test_client_id_file_with_something_else_is_asked_for_again(typed):
+    write_private(client_id_path(), "abc123\nHost: x\n")
+    typed(GOOD)
+
+    connect().close()
+
+    assert client_id_path().read_text() == GOOD
 
 
 @pytest.mark.parametrize("failing", ["write", "replace"])
