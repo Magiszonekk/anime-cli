@@ -115,7 +115,7 @@ class Playback:
         current = self._request
         if current is not None and not current.over and current.audio == audio:
             now = current.playing
-            if _same_title(now.anime, anime) and (
+            if same_title(now.anime, anime) and (
                 now.position is None or not is_finished(now.position, now.duration)
             ):
                 return
@@ -293,7 +293,7 @@ class _Request:
         self.over = False  # its player is closed, asking for the same again starts anew
 
 
-def _same_title(one: Anime, other: Anime) -> bool:
+def same_title(one: Anime, other: Anime) -> bool:
     """Like the history, go by the shared ids first: the video site's own id can change."""
     if one.mal_id is not None and other.mal_id is not None:
         return one.mal_id == other.mal_id

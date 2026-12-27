@@ -61,6 +61,8 @@ class AnimeApp(App[None]):
     # Not get_default_screen(), which would leave the CSS of HomeScreen unused.
     MODES = {"home": HomeScreen}
     DEFAULT_MODE = "home"
+    # The class that every screen has from this width on. Wide ones have room for About.
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (110, "-wide")]
     # Keys for all screens, so screens should not use them for anything else. Priority makes them
     # work in windows like AccountScreen too, and a focused input still gets what is typed.
     BINDINGS = [

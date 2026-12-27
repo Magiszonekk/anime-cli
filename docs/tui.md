@@ -33,6 +33,19 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
   MAL.
 - `enter` otwiera ekran tytułu, a `p` od razu włącza następny odcinek.
 - Tytuł przed premierą ma na liście datę premiery. Też można go otworzyć, żeby przeczytać opis.
+- „Season” i „Lists” mają pod zakładkami drugi wiersz: sąsiednie sezony albo trzy listy. Zmienia
+  się je strzałkami `←` i `→`.
+- „New” ładuje się przy pierwszym otwarciu. Obejrzany odcinek znika z niej sam.
+- „Search” ma nad wynikami pole. `enter` szuka i przechodzi do wyników, `esc` wraca do pola.
+- Tytuł, który właśnie gra, ma na liście słowo „playing”.
+
+```
+ Unfinished   New   Season   Lists   Search                                   tester
+ ─────────────────━━━━━━━━──────────────────────────────────────────────────────────
+   Summer 2026   [ Fall 2026 ]   Winter 2027
+ ▌ The Apothecary Diaries Season 3          TV   12 ep.            8.40
+   Blue Box Season 2                        TV   12 ep.   airing   8.29
+```
 
 ## Ekran tytułu
 
@@ -45,12 +58,14 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
  ▌  3  Killing Magic                             12:34 │ During their decade-long quest
     4  The Land Where Souls Rest                       │ to defeat the Demon King, the
     5  Phantoms of the Dead                            │ members of the hero's party...
- enter Play   / Filter   d Dub   r Refresh   esc Back
+ enter Play   / Filter   d Dub   i Info   esc Back
 ```
 
 - Kursor stoi na odcinku, który włączyłoby `anime continue`.
 - Po obejrzeniu odcinka kursor przechodzi na następny, a `enter` go włącza.
 - `d` przełącza między japońskim dźwiękiem z napisami a angielskim dubbingiem.
+- W wąskim oknie opis nie mieści się obok odcinków. Wtedy `i` pokazuje go zamiast nich.
+- Tytuł bez odcinków, na przykład przed premierą, od razu pokazuje opis i datę premiery.
 
 ## Odtwarzanie
 
@@ -74,6 +89,8 @@ zalogowaniu listy odświeżają się same.
 | `p` | włącz następny odcinek zaznaczonego tytułu |
 | `/` | filtruj listę, `esc` kończy filtrowanie |
 | `d` | napisy albo dubbing |
+| `i` | opis zamiast odcinków, gdy okno jest wąskie |
+| `J`, `K` | przewiń opis |
 | `r` | odśwież |
 | `x` | zamknij odtwarzacz |
 | `a` | konto MAL |
@@ -109,6 +126,7 @@ Wszystkie leżą w `src/anime_cli/tui/`.
 | `browser.py` | lista z filtrem, szybka także przy ponad tysiącu odcinków |
 | `playback.py` | odtwarzanie w tle i pasek z postępem |
 | `settings.py` | zapamiętany motyw i jakość |
+| `about.py` | opis tytułu, obok listy albo zamiast niej |
 | `home.py`, `title.py`, `account.py` | ekrany |
 
 Opisy tytułów wspólne z komendami leżą w `src/anime_cli/describe.py`.

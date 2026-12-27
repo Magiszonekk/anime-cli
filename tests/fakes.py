@@ -5,8 +5,9 @@ import queue
 import threading
 import time
 from dataclasses import replace
+from datetime import date
 
-from anime_cli.mal import Airing, ListState, ListStatus, LoginRequired, MalTitle
+from anime_cli.mal import Airing, Details, ListState, ListStatus, LoginRequired, MalTitle
 from anime_cli.models import Anime, Audio, Episode, Stream
 from anime_cli.player import Ending
 from anime_cli.providers import NotFound, Provider
@@ -26,6 +27,14 @@ FRIEREN = Anime(
 
 
 FRIEREN_2 = replace(FRIEREN, provider_id="frieren-2", title="Frieren Season 2", mal_id=59978)
+
+
+class Today(date):
+    """The day on which the tests that depend on it take place."""
+
+    @classmethod
+    def today(cls):
+        return cls(2026, 12, 26)
 
 
 def watched(state, count, updated_at=0.0):
@@ -50,26 +59,35 @@ class FakeSite(Provider):
     def __init__(self):
         self.titles = [FRIEREN]
         self.numbers = [1, 2, 2.5, 3]
+        self.names = {}  # of episodes, by number
         self.has_dub = True
         self.error = None
         self.searches = []
+        self.responds = threading.Event()  # while it is cleared, all requests wait
+        self.responds.set()
 
     def search(self, query):
         self.searches.append(query)
-        if self.error:
-            raise self.error
+        self._answer()
         return [anime for anime in self.titles if query.lower() in anime.title.lower()]
 
     def episodes(self, anime, audio=Audio.SUB):
+        self._answer()
         if anime.provider_id not in [known.provider_id for known in self.titles]:
             raise NotFound("The site does not know this title.")
         if audio is Audio.DUB and not self.has_dub:
             return []
-        return [Episode(number) for number in self.numbers]
+        return [Episode(number, self.names.get(number)) for number in self.numbers]
 
     def streams(self, anime, episode, audio=Audio.SUB):
+        self._answer()
         base = f"https://example.com/{audio}/{episode.label}"
         return [Stream(f"{base}/{height}", "A", height) for height in (1080, 720, 480)]
+
+    def _answer(self):
+        assert self.responds.wait(20), "the test never let the site answer"
+        if self.error:
+            raise self.error
 
 
 class FakePlayer:
@@ -234,23 +252,39 @@ class FakeMal:
     """Stands in for MyAnimeList, with the public lists and the user's own."""
 
     def __init__(self):
-        self.titles = []  # of every season
+        self.titles = []  # of every season that is not in ``seasons``
+        self.seasons = {}  # titles by (year, name)
         self.listed = {}  # the user's list by id
+        self.synopsis = "An elf outlives her friends."
         self.logged_in = False
         self.error = None
-        self.asked = []
+        self.asked = []  # the seasons
+        self.described = []  # the ids details() was asked for
+        self.responds = threading.Event()  # while it is cleared, all requests wait
+        self.responds.set()
 
     def season(self, year, name):
         self.asked.append((year, name))
         self.fail()
-        return self.titles
+        return self.seasons.get((year, name), self.titles)
 
-    def open_account(self):
+    def details(self, mal_id):
+        self.described.append(mal_id)
+        self.fail()
+        known = [
+            title for title in (*self.titles, *self.listed.values()) if title.anime.mal_id == mal_id
+        ]
+        title = known[0] if known else on_mal(replace(FRIEREN, mal_id=mal_id))
+        genres, studios = ("Adventure", "Fantasy"), ("Madhouse",)
+        return Details(replace(title, listed=None), self.synopsis, genres, studios)
+
+    def open_account(self, client_id=None):
         if not self.logged_in:
             raise LoginRequired("This needs your MyAnimeList account. Log in: anime login")
         return self
 
     def user_name(self):
+        self.fail()
         return "tester"
 
     def my_list(self):
@@ -269,8 +303,12 @@ class FakeMal:
         return status
 
     def fail(self):
+        assert self.responds.wait(20), "the test never let MyAnimeList answer"
         if self.error:
             raise self.error
+
+    def close(self):
+        pass
 
     def __enter__(self):
         return self
