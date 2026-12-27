@@ -3,10 +3,10 @@
 import threading
 import time
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager, nullcontext, suppress
 
 from anime_cli import player
-from anime_cli.history import History, Progress
+from anime_cli.history import History, HistoryError, Progress
 from anime_cli.models import Anime, Audio, Episode, Stream
 from anime_cli.providers import NotFound, Provider
 from anime_cli.text import printable
@@ -92,6 +92,9 @@ class Session:
         for callers that must not have two players at a time. ``on_saved`` gets the progress at
         that moment, before MyAnimeList is told, which can take long. It is called after a
         playback that failed as well.
+
+        A save that fails during the playback is tried again with the next one. Raises
+        HistoryError if the position cannot be saved once the player has closed.
         """
         streams = self._provider.streams(self.anime, episode, self.audio)
         if stop is not None and stop.is_set():
@@ -107,11 +110,15 @@ class Session:
             saved_at = time.monotonic()
             paused = False
 
-            def save() -> None:
-                nonlocal saved_at
+            def record() -> None:
                 if position is not None:
                     self._history.record(self.anime, episode.number, position, duration, self.audio)
+
+            def save() -> None:
+                nonlocal saved_at
                 saved_at = time.monotonic()
+                with suppress(HistoryError):  # the episode goes on, the next save tries again
+                    record()
 
             def progressed(new_position: float, new_duration: float | None) -> None:
                 nonlocal position, duration
@@ -142,7 +149,7 @@ class Session:
                 if ending is player.Ending.FINISHED:
                     duration = position  # the announced length can be missing or a little off
             finally:
-                save()
+                record()  # there is no next save, so a failure has to be told
                 progress = self.progress().get(episode.number)
                 on_saved(progress)
         if progress is not None and progress.finished:

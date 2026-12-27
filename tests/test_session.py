@@ -8,7 +8,7 @@ import pytest
 from fakes import FRIEREN, LENGTH, FakePlayer, FakeSite, watched
 
 from anime_cli import player
-from anime_cli.history import History
+from anime_cli.history import History, HistoryError
 from anime_cli.models import Audio
 from anime_cli.player import PlayerError
 from anime_cli.session import Session, TitleNotFound, open_title
@@ -187,3 +187,49 @@ def test_a_pause_and_a_jump_while_paused_are_saved_at_once(session, history, mon
     session.play(session.episode(1))
 
     assert saved == [None, 600, 900]
+
+
+class FullDisk:
+    """A history that cannot be written to for the first ``failures`` times."""
+
+    def __init__(self, history, failures):
+        self.progress = history.progress
+        self._record, self._failures = history.record, failures
+
+    def record(self, *args):
+        if self._failures:
+            self._failures -= 1
+            raise HistoryError("Cannot use the watch history: the disk is full.")
+        self._record(*args)
+
+
+def test_a_save_that_fails_is_tried_again_while_the_episode_goes_on(
+    site, history, tracker, monkeypatch
+):
+    session = Session(site, FullDisk(history, failures=1), tracker, FRIEREN)
+    saved = []
+
+    def note():
+        progress = history.progress(FRIEREN).get(1)
+        saved.append(progress and progress.position)
+
+    def play(streams, title, start, on_progress, on_pause, **kwargs):
+        on_progress(600, LENGTH)
+        on_pause(True)  # this save fails
+        note()
+        on_progress(900, LENGTH)
+        note()
+        return player.Ending.STOPPED
+
+    monkeypatch.setattr(player, "play", play)
+
+    assert session.play(session.episode(1)).position == 900
+    assert saved == [None, 900]
+
+
+def test_a_position_that_cannot_be_saved_at_the_end_is_an_error(site, history, tracker, viewer):
+    viewer.stops = [600]
+    session = Session(site, FullDisk(history, failures=99), tracker, FRIEREN)
+
+    with pytest.raises(HistoryError, match="the disk is full"):
+        session.play(session.episode(1))
