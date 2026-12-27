@@ -181,6 +181,22 @@ async def search(pilot, query):
 # Tabs
 
 
+def test_it_starts_the_way_the_program_runs_it(world):
+    """Unlike run_test(), app.run() runs new tasks at once, so widgets can mount too early."""
+    app = world.start()
+    seen = []
+
+    async def look(pilot):
+        await pilot.press("5")
+        seen.append(screen_text(app))
+        app.exit()
+
+    app.run(headless=True, size=NARROW, auto_pilot=look)
+
+    assert app._exception is None  # exit() in look() would hide it in the return code
+    assert "Search for a title" in seen[0]
+
+
 async def test_it_starts_on_unfinished_with_the_account_beside_the_tabs(world):
     on_list(world)
     async with running(world) as (_, app):
@@ -763,12 +779,13 @@ async def test_a_failed_reload_keeps_the_rows_and_says_why(world):
     seasons(world)
     airing(world)
     unreachable = "Could not reach MyAnimeList: timed out."
+    said = f"{unreachable} r tries again."
     async with running(world) as (pilot, app):
         await pilot.press("3")
         await shows(pilot, "8.91")
         world.mal.error = MalError(unreachable)
         await pilot.press("r")
-        await until(pilot, lambda: unreachable in toasts(app))
+        await until(pilot, lambda: said in toasts(app))
         assert titles(app)[0] == "The Apothecary Diaries"
 
         world.mal.error = None
@@ -777,7 +794,7 @@ async def test_a_failed_reload_keeps_the_rows_and_says_why(world):
         app.clear_notifications()
         world.mal.error = MalError(unreachable)
         await pilot.press("r")
-        await until(pilot, lambda: unreachable in toasts(app))
+        await until(pilot, lambda: said in toasts(app))
         assert titles(app) == ["Frieren", "The Apothecary Diaries"]
 
         world.mal.error = None
@@ -793,7 +810,7 @@ async def test_a_failed_reload_keeps_the_rows_and_says_why(world):
         await shows(pilot, "4 ep.")
         world.site.error = ProviderUnavailable("The site is down.")
         await pilot.press("r")
-        await until(pilot, lambda: "The site is down." in toasts(app))
+        await until(pilot, lambda: "The site is down. r tries again." in toasts(app))
         assert titles(app) == ["Frieren"]
 
 
@@ -818,7 +835,8 @@ async def test_an_expired_login_keeps_the_lists_and_r_says_what_to_do(world):
         await shows(pilot, "episodes")
         world.mal.error = LoginRequired()
         await pilot.press("r")
-        await until(pilot, lambda: toasts(app))
+        hint = "MyAnimeList wants you to log in. Press a to do that."
+        await until(pilot, lambda: hint in toasts(app))
         assert titles(app) == ["Frieren", "The Apothecary Diaries"]
 
         await pilot.press("1")
@@ -860,10 +878,11 @@ async def test_the_footer_fits_80_columns(world):
         await pilot.press("slash", "f", "enter")
 
         def keys():
-            return sorted(app.screen.query(FooterKey), key=lambda key: key.region.x)
+            shown = (key for key in app.screen.query(FooterKey) if key.region.area)
+            return sorted(shown, key=lambda key: key.region.x)
 
         def names():
-            return {key.key for key in keys() if key.region.area}
+            return {key.key for key in keys()}
 
         wanted = {"enter", "slash", "p", "r", "x", "a", "question_mark"}
         await until(pilot, lambda: wanted <= names(), "the footer")

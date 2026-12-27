@@ -208,7 +208,7 @@ class NewPane(Pane):
     def _failed(self, error: Exception) -> None:
         self._job = None
         if self.rows():
-            self.app.notify(str(error), severity="error")
+            self.app.notify(_why(error), severity="error")
         else:
             self._found, self._error = None, error
         self.update()
@@ -311,7 +311,7 @@ class SeasonPane(Pane):
         if season != self.season:
             return  # nobody is waiting for it any more
         if self._known.get(season):
-            self.app.notify(str(error), severity="error")
+            self.app.notify(_why(error), severity="error")
         else:
             self._error = error
         self.update()
@@ -415,14 +415,14 @@ class SearchPane(Pane):
     def _failed(self, error: Exception) -> None:
         self._job = None
         if self.results:
-            self.app.notify(str(error), severity="error")
+            self.app.notify(_why(error), severity="error")
         else:
             self.error = error
         self.update()
 
 
 def _why(error: Exception) -> str:
-    """Say what went wrong with MyAnimeList and which key helps."""
+    """Say what went wrong and which key helps."""
     if isinstance(error, LoginRequired):
         return "MyAnimeList wants you to log in. Press a to do that."
     if isinstance(error, InvalidClientId):

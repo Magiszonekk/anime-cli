@@ -4,6 +4,7 @@ What each tab shows is in home_panes. This is the frame around them: which tab i
 keys, the focus and the description beside the list.
 """
 
+import asyncio
 from datetime import date
 from typing import TYPE_CHECKING
 
@@ -88,7 +89,7 @@ class HomeScreen(Screen[None]):
     #about {
         display: none;
         width: 1fr;
-        padding: 0 1;
+        padding-left: 1;
         border-left: solid $foreground 20%;
 
         &:ansi { border-left: solid $foreground; }
@@ -115,6 +116,11 @@ class HomeScreen(Screen[None]):
         )
         self._about = About(id="about")
 
+    async def on_compose(self) -> None:
+        # With app.run() the first screen of a mode composes before it is on the stack, and an
+        # Input mounted then crashes the program. After one turn of the loop it is there.
+        await asyncio.sleep(0)
+
     def compose(self) -> ComposeResult:
         yield TabBar([pane.name for pane in self._panes])
         yield Choices()
@@ -135,7 +141,7 @@ class HomeScreen(Screen[None]):
         self._access = self.app.backend.access
         self._show_account()
         if self._list_missing():
-            self.load_list()  # the app fetches it already, unless it was quicker than this screen
+            self.load_list()  # the app is fetching it already, this is to show that it does
         for pane in self._panes:
             pane.update()
         self._show_tab(self._unfinished)
@@ -269,9 +275,6 @@ class HomeScreen(Screen[None]):
     def on_descendant_focus(self) -> None:
         if self._search.error:
             self._search.update()  # the key that it names depends on the focus
-
-    def on_resize(self) -> None:
-        self.call_after_refresh(self._describe)  # there may be room for it now
 
     # Showing
 
