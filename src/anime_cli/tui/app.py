@@ -325,11 +325,15 @@ class AnimeApp(App[None]):
         # would be seen in the gaps between the ones on top.
         for screen in self.screen_stack:
             screen.set_class(screen is not self.screen, "-covered")
+            # A window has no bar of its own, but its notifications must not cover the one below.
+            if isinstance(screen, ModalScreen):
+                screen.set_class(self.playback.playing is not None, "-playback")
 
     def _playback_changed(self, playing: Playing | None) -> None:
         # Published a few times a second, only the start and the end matter here.
         if (playing is not None) != self._playing:
             self._playing = playing is not None
+            self._screen_changed(self.screen)
             self._refresh_footers()
 
     def _focus_changed(self, focused: bool) -> None:

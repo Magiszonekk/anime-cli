@@ -889,6 +889,33 @@ async def test_notifications_leave_the_line_of_the_playback_bar_free():
         await until(pilot, lambda: rows_below() == 2)
 
 
+@pytest.mark.parametrize("key", ["a", "question_mark", "ctrl+p"])
+@pytest.mark.parametrize("first", ["the window", "the player"])
+@pytest.mark.anyio
+async def test_notifications_over_a_window_leave_the_line_of_the_playback_bar_free(key, first):
+    app = make_app()
+    async with app.run_test(notifications=True) as pilot:
+        below = app.screen
+
+        def rows_below():
+            shown = app.screen.query(Toast)
+            return app.size.height - shown.last().region.bottom if shown else None
+
+        app.notify("Sent later.")
+        if first == "the player":
+            app.playback.start()
+        await pilot.press(key)
+        await until(pilot, lambda: app.screen is not below)
+        if first == "the window":
+            await until(pilot, lambda: rows_below() == 1)
+            app.playback.start()
+
+        await until(pilot, lambda: rows_below() == 2)  # the bar and the footer below the window
+
+        app.playback.stop()
+        await until(pilot, lambda: rows_below() == 1)
+
+
 @pytest.mark.anyio
 async def test_a_notification_that_is_on_the_screen_is_not_shown_again():
     app = make_app()
