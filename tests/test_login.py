@@ -1316,6 +1316,21 @@ def test_request_waits_for_a_renewal_no_longer_than_for_its_own_answer(site):
     assert site.renewals == ["refresh-1"]
 
 
+def test_usual_request_waits_no_longer_for_the_new_token_than_for_its_answer(site, monkeypatch):
+    monkeypatch.setattr(login, "TIMEOUT", 2)  # the usual one
+    site.issued = 1
+    save_token(access="revoked")
+    with open_account(timeout=2) as account:
+        with login._locked(login._RENEWAL_LOCK):  # as a renewal that hangs holds it
+            began = time.monotonic()
+            with pytest.raises(MalError, match="timed out"):
+                account.user_name()
+            assert time.monotonic() - began < 3.5
+        assert site.asked_to_renew.wait(5)
+        with login._locked(login._RENEWAL_LOCK):  # it has ended
+            pass
+
+
 def test_somebody_who_waits_does_not_wait_for_a_renewal_that_is_only_due(site):
     site.issued = 1
     save_token(renew_in=-1)
@@ -1547,6 +1562,8 @@ def test_usual_request_outlasts_the_renewal_and_uses_the_old_token(site, monkeyp
     with open_account(timeout=1) as account:
         assert account.user_name() == "tester"
     site.renews.set()
+    with login._locked(login._RENEWAL_LOCK):  # or the renewal outlives the test
+        pass
     assert site.renewals == ["refresh-1"]
 
 

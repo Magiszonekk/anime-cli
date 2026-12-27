@@ -468,12 +468,10 @@ class Login(httpx.Auth):
 
     def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
         self._follow()
-        # With a shorter timeout than usual somebody is waiting, and then a renewal is not waited
-        # for longer than that. Nobody waits forever: a program that has been stopped in the
-        # middle of a renewal goes on holding it.
-        limit = request.extensions.get("timeout", {}).get("read")
-        hurried = limit is not None and limit < TIMEOUT
-        patience = limit if hurried else 2 * TIMEOUT  # a renewal ends by itself before that
+        # A renewal is waited for as long as an answer to the request itself, never forever: a
+        # program that has been stopped in the middle of a renewal goes on holding it.
+        patience = request.extensions.get("timeout", {}).get("read") or TIMEOUT
+        hurried = patience < TIMEOUT  # less than usual: somebody is waiting to watch
         issued_before = self._issued
         unrenewed, renewal = None, None  # the token that a renewal is for, and that renewal
         token = self._token
