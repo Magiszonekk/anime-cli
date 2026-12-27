@@ -479,8 +479,11 @@ class Login(httpx.Auth):
         unrenewed, failure = None, None  # the token that a renewal was tried for, and why not
         token = self._token
         if time.time() >= token.renew_at:
-            unrenewed = token
-            failure = self._renew(token, patience=patience)  # if it fails, the old may work
+            if patience is None:
+                unrenewed = token
+                failure = self._renew(token)  # if it fails, the old token may still work
+            else:
+                self._start_renewal(token)  # not waited for, the old token may do
         # More than one other token may have to be tried: what somebody else has saved can be
         # out of date too, and then it has to be renewed like our own.
         for more in (2, 1, 0):  # how often it can still be sent again
@@ -524,12 +527,14 @@ class Login(httpx.Auth):
         ``brand_new`` says that ``old`` was renewed for the very request that it was refused to.
         It waits ``patience`` seconds at most. The renewal goes on then, and is saved.
         """
-        # In a thread of its own: neither that limit nor Ctrl+C may end the renewal.
-        job = DaemonPool(1).submit(self._renew_in_turn, old, self._attempts, brand_new)
         try:
-            return job.result(patience)
+            return self._start_renewal(old, brand_new).result(patience)
         except TimeoutError:
             raise MalError("Could not reach MyAnimeList: timed out.") from None
+
+    def _start_renewal(self, old: _Token, brand_new: bool = False) -> "Future[MalError | None]":
+        # In a thread of its own: neither the patience of a request nor Ctrl+C may end it.
+        return DaemonPool(1).submit(self._renew_in_turn, old, self._attempts, brand_new)
 
     def _renew_in_turn(self, old: _Token, attempts: int, brand_new: bool) -> MalError | None:
         """_renew() once no other thread and no other program is renewing."""

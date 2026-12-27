@@ -1294,10 +1294,9 @@ def test_nothing_is_asked_for_that_could_not_be_saved_any_more(site, monkeypatch
     assert site.renewals == []
 
 
-@pytest.mark.parametrize("token", [{"renew_in": -1}, {"access": "revoked"}])
-def test_request_waits_for_a_renewal_no_longer_than_for_its_own_answer(site, token):
+def test_request_waits_for_a_renewal_no_longer_than_for_its_own_answer(site):
     site.issued = 1
-    save_token(**token)
+    save_token(access="revoked")
     site.renews.clear()
     with open_account(timeout=0.3) as account:
         began = time.monotonic()
@@ -1312,6 +1311,42 @@ def test_request_waits_for_a_renewal_no_longer_than_for_its_own_answer(site, tok
 
         assert saved_token()["refresh"] == "refresh-2"
         assert account.user_name() == "tester"
+    assert site.renewals == ["refresh-1"]
+
+
+def test_somebody_who_waits_does_not_wait_for_a_renewal_that_is_only_due(site):
+    site.issued = 1
+    save_token(renew_in=-1)
+    site.renews.clear()
+    with open_account(timeout=4) as account:
+        began = time.monotonic()
+        assert account.user_name() == "tester"  # with the old token, which is still good
+        assert time.monotonic() - began < 2
+        assert site.asked_to_renew.wait(2)
+        site.renews.set()
+        with login._locked(login._RENEWAL_LOCK):
+            pass
+
+        assert saved_token()["refresh"] == "refresh-2"
+    assert site.renewals == ["refresh-1"]
+
+
+def test_renewal_that_ends_the_old_token_under_a_request_is_waited_for(site):
+    site.issued = 1
+    save_token(renew_in=-1)
+    with open_account(timeout=4) as account:
+
+        def renewed_before_it_arrives(request):
+            with login._locked(login._RENEWAL_LOCK):
+                pass
+
+        assert site.asked_to_renew.is_set() is False
+        account._client.event_hooks = {
+            "request": [lambda request: site.asked_to_renew.wait(2), renewed_before_it_arrives]
+        }
+
+        assert account.user_name() == "tester"
+    assert site.asked == ["Bearer access-1", "Bearer access-2"]
     assert site.renewals == ["refresh-1"]
 
 
