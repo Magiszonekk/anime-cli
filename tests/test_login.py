@@ -14,6 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -29,6 +30,7 @@ from anime_cli.login import (
     log_in,
     log_out,
     open_account,
+    saved_login,
     token_path,
 )
 from anime_cli.mal import InvalidClientId, LoginRequired, MalError
@@ -1408,3 +1410,56 @@ def test_login_that_cannot_be_saved_is_said(site, attempt, monkeypatch):
 
     with pytest.raises(MalError, match=r"Could not save your login: No space left\."):
         attempt.wait()
+
+
+@pytest.fixture
+def unreadable(monkeypatch):
+    """While this is set the token file cannot be opened, as after a run with sudo."""
+    blocked = threading.Event()
+    read_text = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if blocked.is_set() and path == token_path():
+            raise PermissionError(13, "Permission denied")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    return blocked
+
+
+def test_login_that_cannot_be_read_counts_as_none(site, unreadable):
+    site.issued = 1
+    save_token()
+    with open_account() as account:
+        account.user_name()
+        unreadable.set()
+        site.asked.clear()
+
+        with pytest.raises(LoginRequired, match=r"needs your MyAnimeList account\.$"):
+            account.user_name()
+    with pytest.raises(LoginRequired, match=r"needs your MyAnimeList account\.$"):
+        open_account()
+    assert saved_login() is None
+    assert site.asked == []
+
+    log_in_as(site, "tester")  # replaces the file
+    unreadable.clear()
+    assert saved_token()["access"] == "access-2"
+
+
+def test_renewal_saves_nothing_over_a_login_that_it_cannot_read(site, pool, unreadable):
+    site.issued = 1
+    save_token(renew_in=-1)
+    site.renews.clear()
+    with open_account() as account:
+        request = pool.submit(account.user_name)
+        assert site.asked_to_renew.wait(2)
+        unreadable.set()
+        site.renews.set()
+
+        with pytest.raises(MalError, match=r"Could not update.*Permission denied"):
+            request.result(2)
+        unreadable.clear()
+        assert saved_token()["refresh"] == "refresh-1"
+        assert account.user_name() == "tester"  # what was not saved is not lost either
+    assert site.renewals == ["refresh-1"]

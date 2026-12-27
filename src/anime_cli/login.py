@@ -361,6 +361,14 @@ class _Token:
     def saved(cls) -> Self | None:
         """Return the saved login, None if there is none that can be read."""
         try:
+            return cls.read()
+        except OSError:  # for example a file that a run with sudo has left to root
+            return None
+
+    @classmethod
+    def read(cls) -> Self | None:
+        """Like saved(), but a file that is there and cannot be opened raises OSError."""
+        try:
             return cls(**json.loads(token_path().read_text()))
         except (FileNotFoundError, ValueError, TypeError):
             return None
@@ -387,7 +395,7 @@ class _Token:
         Then somebody has logged in meanwhile, which wins, and the result is False.
         """
         with _locked(_FILE_LOCK):
-            saved = self.saved()
+            saved = self.read()  # nothing is saved over what cannot be read
             if saved is None:
                 raise _logged_out()  # while it was being renewed
             if saved != replaced:
@@ -470,10 +478,7 @@ class Login(httpx.Auth):
     def _follow(self) -> None:
         """Go on with the saved login, and stop here if there is none any more."""
         with self._lock:
-            try:
-                saved = _Token.saved()
-            except OSError as error:
-                raise MalError(f"Could not read your MyAnimeList login: {error}.") from error
+            saved = _Token.saved()
             if saved is None:
                 raise _logged_out()
             if saved != self._in_file:  # renewed by somebody else, or a new login
