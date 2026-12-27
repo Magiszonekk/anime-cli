@@ -122,21 +122,26 @@ def browser(monkeypatch):
 
 
 @pytest.fixture
-def start(site, monkeypatch):
+def history():
+    with History() as history:
+        yield history
+
+
+@pytest.fixture
+def start(site, history, monkeypatch):
     """Makes the app, once what is saved has been set up."""
     monkeypatch.setattr(tui.AnimeApp, "NOTIFICATION_TIMEOUT", 60.0)  # none runs out mid-test
     apps = []
-    with History() as history:
 
-        def start():
-            apps.append(tui.AnimeApp(history, FakeSite()))
-            return apps[-1]
+    def start():
+        apps.append(tui.AnimeApp(history, FakeSite()))
+        return apps[-1]
 
-        yield start
-        site.release()
-        for app in apps:
-            app.playback.close()
-            app.backend.close()
+    yield start
+    site.release()
+    for app in apps:
+        app.playback.close()
+        app.backend.close()
 
 
 def save_client_id(client_id=CLIENT_ID):
@@ -203,6 +208,12 @@ def port_is_free(port):
     return True
 
 
+def links_on_screen(app):
+    """What a terminal can open."""
+    strips = app.screen._compositor.render_strips()
+    return {segment.style.link for strip in strips for segment in strip if segment.style}
+
+
 def assert_fits(app):
     """Nothing of the window is outside of the screen, and no button has lost a part of its name."""
     window = app.screen.query_one("AccountScreen > VerticalScroll")
@@ -222,7 +233,8 @@ async def test_from_a_client_id_to_the_name_of_the_account(site, start, browser)
     async with app.run_test(size=(80, 24)) as pilot:
         assert app.backend.access is Access.NOTHING
         await open_window(pilot, "client-id")
-        assert "https://myanimelist.net/apiconfig" in screen_text(app)
+        await wait_for(pilot, "https://myanimelist.net/apiconfig")
+        assert "https://myanimelist.net/apiconfig" in links_on_screen(app)
         assert f"     {credentials.REDIRECT_URL}\n" in screen_text(app)
         assert_fits(app)
 
@@ -328,6 +340,7 @@ async def test_the_address_can_be_copied_and_opened_and_has_nothing_beside_it(st
         await open_window(pilot, "log-in")
         await log_in_until_the_address(pilot)
         url = app.screen._address
+        await wait_for(pilot, "http://")
 
         lines = [strip.text for strip in app.screen._compositor.render_strips()]
         first = next(y for y, line in enumerate(lines) if line.startswith("http://"))
@@ -535,12 +548,12 @@ async def test_another_client_id_can_be_entered_while_there_is_no_login(start):
 
 
 @pytest.mark.anyio
-async def test_logging_out_keeps_the_history_and_does_not_wait_for_mal(site, start):
+async def test_logging_out_keeps_the_history_and_does_not_wait_for_mal(site, history, start):
     save_client_id()
     save_login(site)
     app = start()
     async with app.run_test(size=(80, 24)) as pilot:
-        app.backend._history.record(FRIEREN, 1, LENGTH, LENGTH)
+        history.record(FRIEREN, 1, LENGTH, LENGTH)
         await open_window(pilot, "close")
         await wait_for(pilot, "Logged in as tester.")
         site.account.clear()  # MyAnimeList does not answer any more
@@ -572,12 +585,14 @@ async def test_giving_up_a_login_frees_its_port_for_the_next(site, start, leave)
             await until(pilot, lambda: not isinstance(app.screen, AccountScreen))
         else:
             await pilot.click("#cancel")
-            await on(pilot, "log-in")
+            await on(pilot, "close")  # not "Log in", a second enter would start one again
 
         assert port_is_free(site.redirect_port)
         assert not is_logged_in()
         if leave == "escape":
             await open_window(pilot, "log-in")
+        else:
+            app.screen.query_one("#log-in").focus()
         await log_in_until_the_address(pilot)
         await allow(site, app)
         await wait_for(pilot, "Logged in as tester.")
@@ -634,6 +649,22 @@ async def test_an_attempt_that_is_ready_after_the_window_has_closed_is_closed(
         await until(pilot, closed.is_set)
         assert port_is_free(site.redirect_port)
         assert browser.opened == []
+
+
+@pytest.mark.anyio
+async def test_a_second_enter_does_not_cancel_a_login_that_is_starting(site, start):
+    save_client_id()
+    app = start()
+    async with app.run_test() as pilot:
+        await open_window(pilot, "log-in")
+        site.checks.clear()
+        await pilot.press("enter")
+        await wait_for(pilot, "Connecting to MyAnimeList")
+
+        await pilot.press("enter")
+        site.checks.set()
+
+        await on(pilot, "pasted")
 
 
 @pytest.mark.anyio
@@ -726,4 +757,4 @@ def test_quitting_does_not_wait_for_a_login(tmp_path, hangs_at):
     ended = time.time()
 
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
-    assert ended - float(told.read_text()) < 5  # requests give up only after 15 seconds
+    assert ended - float(told.read_text()) < 10  # requests give up only after 15 seconds

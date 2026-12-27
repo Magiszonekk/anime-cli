@@ -40,8 +40,8 @@ OFFER = (
 
 PASTE = "If the page after that does not load, copy its address and paste it here:"
 WRONG_ADDRESS = (
-    "That is not the right address. The right one is where your browser ends up after you "
-    f"have allowed access, and it starts with {REDIRECT_URL}"
+    "That is not the right address. Open the address above, allow access and paste where "
+    f"your browser ends up. It starts with {REDIRECT_URL}"
 )
 
 
@@ -124,6 +124,11 @@ class AccountScreen(ModalScreen[None]):
             width: 1fr;
             background: $background;
         }
+        & > Input:ansi > .input--selection {  /* the theme's is hard to read */
+            background: ansi_default;
+            color: ansi_default;
+            text-style: reverse;
+        }
     }
     AccountScreen .buttons {
         height: auto;
@@ -141,6 +146,7 @@ class AccountScreen(ModalScreen[None]):
             background: $background;
             text-style: bold underline;
         }
+        &:hover { text-style: bold underline; }
         &:focus {
             background: $block-cursor-background;
             background-tint: transparent;
@@ -231,6 +237,7 @@ class AccountScreen(ModalScreen[None]):
             case "cancel":
                 self._give_up()
                 self._show_access()
+                self._hold_back_login()
             case "log-out":
                 self._log_out()
             case None:  # the buttons that close
@@ -279,10 +286,13 @@ class AccountScreen(ModalScreen[None]):
         self._say("#offer-message", message, error)
         self._show_step("offer", "#log-in")
 
-    def _show_step(self, name: str, focus: str) -> None:
+    def _show_step(self, name: str, focus: str = "") -> None:
         for step in self.query(".step"):
             step.display = step.id == name
-        self.query_one(focus).focus()
+        if focus:
+            self.query_one(focus).focus()
+        else:
+            self.set_focus(None)
 
     def _show_name(self) -> None:
         name = self.app.backend.user_name  # None until the list has come
@@ -352,7 +362,7 @@ class AccountScreen(ModalScreen[None]):
         self._say("#login-text", "Connecting to MyAnimeList…")
         self.query_one("#answer").display = False
         self.query_one("#finish").display = False
-        self._show_step("login", "#cancel")
+        self._show_step("login")  # nothing focused, or a second enter would cancel it
         background.run(
             self,
             partial(attempt.make, client_id),
