@@ -23,7 +23,7 @@ TITLE_FIELDS = (
 )
 _UNEXPECTED = "MyAnimeList answered in an unexpected way. Try again later."
 # What reading an answer can raise when it is not in the expected shape.
-_ODD = (AttributeError, KeyError, TypeError, ValueError, httpx.InvalidURL)
+_ODD = (AttributeError, KeyError, OverflowError, TypeError, ValueError)
 
 
 class MalError(Exception):
@@ -140,8 +140,7 @@ class MyAnimeList:
                 "fields": f"{TITLE_FIELDS},nsfw",
             },
         )
-        with _reading():
-            titles = [title for title in _each(items, _show) if title]
+        titles = [title for title in _each(items, _show) if title]
         return sorted(titles, key=lambda title: title.start_season != (year, name))
 
     def user_name(self) -> str:
@@ -159,10 +158,7 @@ class MyAnimeList:
                 "fields": f"{TITLE_FIELDS},list_status{{is_rewatching}}",
             },
         )
-        with _reading():
-            return _each(
-                items, lambda item: _title(item["node"], _list_status(item["list_status"]))
-            )
+        return _each(items, lambda item: _title(item["node"], _list_status(item["list_status"])))
 
     def progress(
         self, mal_id: int, timeout: float | None = None
@@ -200,15 +196,19 @@ class MyAnimeList:
     def _items(self, url: str, params: Mapping[str, str | int]) -> Iterator[dict[str, Any]]:
         """Yield the items of a list from all its pages."""
         page = self._request("GET", url, params=params)
-        yield from page["data"]
-        while following := page.get("paging", {}).get("next"):
+        while True:
+            with _reading():
+                items = list(page["data"])
+                following = _optional(page.get("paging", {}).get("next"), _text)
+            yield from items
+            if not following:
+                return
             page = self._request("GET", following)
-            yield from page["data"]
 
     def _request(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
         try:
             response = self._client.request(method, url, **kwargs)
-        except httpx.HTTPError as error:
+        except (httpx.HTTPError, httpx.InvalidURL) as error:  # also the address of a next page
             reason = str(error) or type(error).__name__
             raise MalError(f"Could not reach MyAnimeList: {reason}.") from error
         status = response.status_code
@@ -245,7 +245,7 @@ def _each[T](items: Iterable[Any], read: Callable[[Any], T]) -> list[T]:
         except _ODD as error:
             failure = error
     if failure and not found:
-        raise failure
+        raise MalError(_UNEXPECTED) from failure
     return found
 
 

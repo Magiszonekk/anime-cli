@@ -355,11 +355,19 @@ def test_page_that_cannot_be_read_is_an_error(call, answer):
         call(mal)
 
 
-@pytest.mark.parametrize("following", ["http://[::1", "http://host:port/", 5, ["a"]])
-def test_next_page_that_is_no_address_is_an_error(following):
+@pytest.mark.parametrize(
+    ("following", "message"),
+    [
+        ("http://[::1", "Could not reach"),
+        ("http://host:port/", "Could not reach"),
+        (5, "unexpected way"),
+        (["a"], "unexpected way"),
+    ],
+)
+def test_next_page_that_is_no_address_is_an_error(following, message):
     mal, _ = open_mal(page(item(1, "A"), following=following))
 
-    with pytest.raises(MalError, match="unexpected way"):
+    with pytest.raises(MalError, match=message):
         mal.season(2026, "fall")
 
 
