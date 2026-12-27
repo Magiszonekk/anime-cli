@@ -16,7 +16,7 @@ from textual.widgets._footer import FooterKey
 from textual.widgets._toast import Toast
 from tui_fakes import screen_text, until, wait_for
 
-from anime_cli.mal import Airing, MalError
+from anime_cli.mal import Airing, InvalidClientId, LoginRequired, MalError
 from anime_cli.models import Anime, Audio
 from anime_cli.providers import ProviderUnavailable
 from anime_cli.tui import app as tui
@@ -403,6 +403,22 @@ async def test_local_titles_are_there_while_the_list_loads_and_the_cursor_stays(
         await until(pilot, lambda: "↻" not in screen_text(app))
 
 
+async def test_after_a_login_the_list_is_shown_as_on_its_way(world):
+    on_list(world, on_mal(OSHI, listed=watched("plan_to_watch", 0)))
+    world.mal.logged_in = False
+    async with running(world) as (pilot, app):
+        await pilot.press("4", "a")
+        world.mal.logged_in = True
+        world.mal.responds.clear()
+        app.account_changed()
+        await pilot.press("escape")  # out of the account window
+        await shows(pilot, "Loading…")
+
+        world.mal.responds.set()
+        await shows(pilot, "Oshi no Ko")
+        await wait_for(pilot, "tester")
+
+
 async def test_new_is_looked_for_when_it_is_first_opened_and_with_r(world):
     airing(world)
     async with running(world) as (pilot, app):
@@ -464,6 +480,32 @@ async def test_a_season_is_asked_for_only_where_the_user_stops(world, monkeypatc
         await pilot.press("left", "left", "left")  # back to one that is known
         assert titles(app)[0] == "The Apothecary Diaries"
         assert world.mal.asked == [FALL, SUMMER]
+
+
+async def test_another_season_or_list_starts_at_the_top_and_keeps_the_filter(world):
+    on_list(
+        world,
+        on_mal(FRIEREN, listed=watched("plan_to_watch", 0, 2.0)),
+        on_mal(OSHI, listed=watched("plan_to_watch", 0, 1.0)),
+        on_mal(APOTHECARY, listed=watched("completed", 12, 2.0)),
+        on_mal(ONE_PIECE, listed=watched("completed", 1, 1.0)),
+    )
+    seasons(world)
+    world.mal.seasons[WINTER] = world.mal.seasons[FALL]
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "8.91")
+        await pilot.press("end", "right")  # the same shows are in that season
+        await shows(pilot, "8.91")
+        assert cursor(app) == "The Apothecary Diaries"
+        await pilot.press("slash", *"piece", "enter", "left")
+        assert titles(app) == ["One Piece"]
+        assert "/ piece" in screen_text(app)
+
+        await pilot.press("4", "down")
+        assert cursor(app) == "[Oshi no Ko]"
+        await pilot.press("right")
+        assert cursor(app) == "The Apothecary Diaries"
 
 
 async def test_a_season_that_answers_late_does_not_show_under_another(world):
@@ -556,7 +598,7 @@ async def test_what_was_missing_is_loaded_once_it_is_there(world):
     world.client_id = None
     async with running(world) as (pilot, app):
         await pilot.press("3")
-        await shows(pilot, "needs a Client ID. Press a to enter one.")
+        await shows(pilot, "need a MyAnimeList Client ID. Press a to enter one.")
         world.client_id = "id"
         app.account_changed()
         await shows(pilot, "8.91")
@@ -652,6 +694,8 @@ async def test_escape_returns_from_the_results_to_the_field_and_never_quits(worl
     async with running(world) as (pilot, app):
         await search(pilot, "frieren")
         await shows(pilot, "4 ep.")
+        await pilot.press("slash", "f", "enter", "escape")  # ends the filter first
+        assert (focus(app), "/ f" in screen_text(app)) == ("list", False)
         await pilot.press("escape")
         assert focus(app) == "field"
         await pilot.press("escape", "escape")
@@ -674,9 +718,7 @@ async def test_an_empty_list_says_why_and_which_key_helps(world):
         await pilot.press("2")
         assert sentence(app) == "New episodes come from your MyAnimeList list. Press a to log in."
         await pilot.press("3")
-        assert sentence(app) == (
-            "Seasons come from MyAnimeList, which needs a Client ID. Press a to enter one."
-        )
+        assert sentence(app) == "Seasons need a MyAnimeList Client ID. Press a to enter one."
         await pilot.press("4")
         assert sentence(app) == "Your lists are on MyAnimeList. Press a to log in."
 
@@ -690,7 +732,7 @@ async def test_an_account_with_nothing_to_show_says_so(world):
         await shows(pilot, "No shows are listed for Fall 2026. ← → show other seasons.")
         await pilot.press("4")
         assert sentence(app) == (
-            "Nothing on your Planned list. ← → show the other lists, r loads them again."
+            "Nothing on your Planned list. ← → show the other lists, r loads again."
         )
 
 
@@ -707,11 +749,13 @@ async def test_what_cannot_be_reached_is_named_and_r_tries_again(world):
         await pilot.press("r")
         await shows(pilot, "8.91")
 
-        world.site.error = ProviderUnavailable("The site did not answer in time.")
+        world.site.error = ProviderUnavailable("Could not reach the site: refused")
         await search(pilot, "frieren")
-        await shows(pilot, "The site did not answer in time. r tries again.")
+        await shows(pilot, "Could not reach the site: refused. r tries again.")
+        await pilot.press("escape")  # back in the field, where r is a letter
+        await shows(pilot, "Could not reach the site: refused. enter tries again.")
         world.site.error = None
-        await pilot.press("r")
+        await pilot.press("enter")
         await shows(pilot, "4 ep.")
 
 
@@ -751,6 +795,38 @@ async def test_a_failed_reload_keeps_the_rows_and_says_why(world):
         await pilot.press("r")
         await until(pilot, lambda: "The site is down." in toasts(app))
         assert titles(app) == ["Frieren"]
+
+
+async def test_a_client_id_that_is_refused_can_be_replaced(world):
+    seasons(world)
+    world.mal.error = InvalidClientId("MyAnimeList does not accept the Client ID.")
+    async with running(world) as (pilot, app):
+        await pilot.press("3")
+        await shows(pilot, "does not accept the Client ID. Press a to enter another one.")
+        await pilot.press("r")
+        assert "Press a to enter another one." in sentence(app)
+
+        world.mal.error = None
+        app.account_changed()
+        await shows(pilot, "8.91")
+
+
+async def test_an_expired_login_keeps_the_lists_and_r_says_what_to_do(world):
+    airing(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        world.mal.error = LoginRequired()
+        await pilot.press("r")
+        await until(pilot, lambda: toasts(app))
+        assert titles(app) == ["Frieren", "The Apothecary Diaries"]
+
+        await pilot.press("1")
+        app.clear_notifications()
+        await pilot.press("r")
+        said = "Your list cannot be updated. Press a to check your MyAnimeList login."
+        await until(pilot, lambda: said in toasts(app))
+        assert "Frieren" in titles(app)
 
 
 # The description and the footer

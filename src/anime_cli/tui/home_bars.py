@@ -38,9 +38,10 @@ class TabBar(Widget):
         text-wrap: nowrap;
         text-overflow: clip;
 
-        & > .tabs--name { color: $text-muted; }
+        /* Not $text-muted: in a part of a text it does not know the background it is on. */
+        & > .tabs--name { color: $foreground-muted; }
         & > .tabs--active { color: $foreground; text-style: bold; }
-        & > .tabs--account { color: $text-muted; }
+        & > .tabs--account { color: $foreground-muted; }
         & > .tabs--line { color: $foreground 20%; }
         & > .tabs--mark { color: $primary; }
         &:ansi > .tabs--name { color: $foreground; text-style: dim; }
@@ -106,7 +107,7 @@ class Choices(Widget):
         text-wrap: nowrap;
         text-overflow: clip;
 
-        & > .choices--other { color: $text-muted; }
+        & > .choices--other { color: $foreground-muted; }
         & > .choices--chosen { color: $foreground; text-style: bold; }
         & > .choices--bracket { color: $primary; text-style: bold; }
         &:ansi > .choices--other { color: $foreground; text-style: dim; }

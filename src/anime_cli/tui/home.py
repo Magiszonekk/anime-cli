@@ -101,6 +101,7 @@ class HomeScreen(Screen[None]):
     def __init__(self) -> None:
         super().__init__()
         self.list_loading = False  # the MyAnimeList list of the user is on its way
+        self._access = Access.NOTHING  # as of the latest news about the titles
         self._unfinished = UnfinishedPane(self)
         self._new = NewPane(self)
         self._season = SeasonPane(self, date.today())
@@ -131,11 +132,20 @@ class HomeScreen(Screen[None]):
     def on_mount(self) -> None:
         self.app.titles_changed.subscribe(self, self._titles_changed)
         self.app.playback.changed.subscribe(self, self._playback_changed)
-        self.list_loading = self.app.backend.access is Access.ACCOUNT  # the app fetches it now
+        self._access = self.app.backend.access
         self._show_account()
+        if self._list_missing():
+            self.load_list()  # the app fetches it already, unless it was quicker than this screen
         for pane in self._panes:
             pane.update()
         self._show_tab(self._unfinished)
+
+    def on_screen_resume(self) -> None:
+        # Back from the account window: after a login the app may still be fetching the list.
+        if self._access is not Access.ACCOUNT and self._list_missing():
+            self.load_list()
+        self._pane.update()
+        self._pane.load_missing()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         if action == "step":
@@ -159,10 +169,16 @@ class HomeScreen(Screen[None]):
             self._describe()
 
     def load_list(self) -> None:
-        if self.app.backend.access is Access.ACCOUNT:
+        backend = self.app.backend
+        if backend.access is Access.ACCOUNT:
             self.list_loading = True
             self._unfinished.update()
             self._lists.update()
+        elif any(title.status for title in backend.titles()):  # still shown from before
+            self.app.notify(
+                "Your list cannot be updated. Press a to check your MyAnimeList login.",
+                severity="error",
+            )
         self.app.load_list()
 
     def titles_loaded(self) -> None:
@@ -180,6 +196,7 @@ class HomeScreen(Screen[None]):
 
     def _titles_changed(self, _: None) -> None:
         self.list_loading = False
+        self._access = self.app.backend.access
         self._show_account()
         for pane in self._panes:
             pane.titles_changed()
@@ -279,6 +296,10 @@ class HomeScreen(Screen[None]):
         line.display = choices is not None
         if choices is not None:
             line.show(*choices)
+
+    def _list_missing(self) -> bool:
+        backend = self.app.backend
+        return backend.access is Access.ACCOUNT and backend.user_name is None
 
     def _show_account(self) -> None:
         self.query_one(TabBar).account = self.app.backend.user_name or ""

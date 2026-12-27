@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 SEASON_DELAY = 0.3  # seconds a season has to stay before it is asked for
 _ACCESS_ERRORS = (InvalidClientId, LoginRequired)  # a new Client ID or login can mend these
-_NEEDS_CLIENT_ID = "Seasons come from MyAnimeList, which needs a Client ID. Press a to enter one."
+_NEEDS_CLIENT_ID = "Seasons need a MyAnimeList Client ID. Press a to enter one."
 LISTS = (
     (ListState.PLANNED, "Planned"),
     (ListState.COMPLETED, "Completed"),
@@ -344,7 +344,7 @@ class ListsPane(Pane):
             if backend.user_name is None:
                 return "Your MyAnimeList list has not been loaded. r tries again."
         name = LISTS[self._chosen][1]
-        return f"Nothing on your {name} list. ← → show the other lists, r loads them again."
+        return f"Nothing on your {name} list. ← → show the other lists, r loads again."
 
     def reload(self) -> None:
         self.screen.load_list()
