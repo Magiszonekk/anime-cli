@@ -961,7 +961,7 @@ async def test_the_footer_of_the_search_field_names_the_way_out(world):
 async def test_an_empty_list_says_why_and_which_key_helps(world):
     world.client_id = None
     async with running(world) as (pilot, app):
-        assert sentence(app) == "Nothing to continue. 5 searches, 3 shows the season."
+        assert sentence(app) == "Nothing to continue. Press 5 to search or 3 to see this season."
         await pilot.press("2")
         assert sentence(app) == "New episodes come from your MyAnimeList list. Press a to log in."
         await pilot.press("3")

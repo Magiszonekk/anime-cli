@@ -128,7 +128,7 @@ class UnfinishedPane(Pane):
         backend = self.app.backend
         if backend.access is Access.ACCOUNT and backend.user_name is None:
             return f"Your MyAnimeList list has not been loaded. {_RETRY}"
-        return "Nothing to continue. 5 searches, 3 shows the season."
+        return "Nothing to continue. Press 5 to search or 3 to see this season."
 
     def reload(self) -> None:
         self.screen.load_list()
