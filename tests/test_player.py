@@ -104,9 +104,20 @@ def mpv(tmp_path, monkeypatch):
     config.write_text(f"vo=null\nao=null\ninput-ipc-server={path}\nkeep-open=yes\n")
     monkeypatch.setenv("MPV_HOME", str(tmp_path))
 
+    def connect(connection):
+        """mpv can report something before it has opened its socket."""
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                return connection.connect(str(path))
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.02)
+
     def command(*args):
         with socket.socket(socket.AF_UNIX) as connection:
-            connection.connect(str(path))
+            connect(connection)
             connection.sendall(json.dumps({"command": args, "request_id": 7}).encode() + b"\n")
             for line in connection.makefile():
                 message = json.loads(line)
