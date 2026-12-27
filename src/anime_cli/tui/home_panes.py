@@ -209,13 +209,13 @@ class NewPane(Pane):
 
     def _loaded(self, found: NewEpisodes) -> None:
         self._job = None
-        if found.unchecked and self._found:
+        user = self.app.backend.user_name
+        if found.unchecked and self._found and user == self._user:
             # What could not be checked this time stays as it was found before.
             checked = {title.mal.anime.mal_id for title, _ in found.found}
             kept = [pair for pair in self._found.found if pair[0].mal.anime.mal_id not in checked]
             found = NewEpisodes(found.found + kept, found.unchecked)
-        self._found = found
-        self._user = self.app.backend.user_name
+        self._found, self._user = found, user
         if found.unchecked:
             self.app.notify(
                 "\n".join(found.unchecked),
@@ -230,7 +230,8 @@ class NewPane(Pane):
             self.app.notify(explain(error, _RETRY), severity="error")
         else:
             self._found, self._error = None, error
-        self.update()
+        # Looking for episodes can have taken over another login, the other tabs are to know.
+        self.screen.titles_loaded()
 
 
 class SeasonPane(Pane):

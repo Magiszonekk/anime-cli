@@ -564,6 +564,62 @@ async def test_new_offers_only_what_is_still_being_watched(world, state):
         await until(pilot, lambda: titles(app) == ["Frieren"])
 
 
+def taking_over_a_change_elsewhere(app, change):
+    """Let new_episodes() find another login saved and switch to it by itself, without news."""
+    look = app.backend.new_episodes
+
+    def new_episodes():
+        change()
+        app.backend.reconnect()
+        app.backend.new_episodes = look
+        return look()
+
+    app.backend.new_episodes = new_episodes
+
+
+async def test_new_forgets_an_account_that_was_left_in_another_terminal(world):
+    airing(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        taking_over_a_change_elsewhere(app, lambda: setattr(world.mal, "logged_in", False))
+        await pilot.press("r")
+
+        await shows(pilot, "Press a to log in.")
+        assert "tester" not in screen_text(app)
+
+
+async def test_new_keeps_nothing_of_an_account_that_another_login_replaced(world):
+    airing(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        world.site.titles.remove(FRIEREN)  # it cannot be checked for the new account
+
+        def log_in_as_somebody_else():
+            world.mal.user_name = lambda: "somebody"
+            world.mal.listed[FRIEREN.mal_id] = on_mal(FRIEREN, listed=watched("watching", 0, 9.0))
+
+        taking_over_a_change_elsewhere(app, log_in_as_somebody_else)
+        await pilot.press("r")
+
+        await wait_for(pilot, "somebody")
+        await until(pilot, lambda: titles(app) == ["The Apothecary Diaries"])
+
+
+async def test_new_shows_nothing_of_the_old_account_when_the_new_list_cannot_be_loaded(world):
+    airing(world)
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "episodes")
+        down = MalError("Could not reach MyAnimeList: timed out.")
+        taking_over_a_change_elsewhere(app, lambda: setattr(world.mal, "error", down))
+        await pilot.press("r")
+
+        await shows(pilot, "Could not reach MyAnimeList: timed out. Press r to try again.")
+        assert "tester" not in screen_text(app)
+
+
 async def test_an_old_failure_of_new_does_not_outlast_the_account(world):
     airing(world)
     async with running(world) as (pilot, app):
