@@ -1,5 +1,6 @@
 """The description of a title, over the real app and backend and a stand-in for MyAnimeList."""
 
+import asyncio
 import threading
 from dataclasses import replace
 
@@ -306,15 +307,13 @@ async def test_an_answer_that_came_after_its_screen_was_closed_is_not_lost(world
 
 
 async def test_details_that_a_screen_has_loaded_are_not_asked_for(world):
-    details = world.mal.details(FRIEREN.mal_id)
-    world.mal.described.clear()
     app = world.start()
     async with app.run_test(size=(80, 24)) as pilot:
         about = await open_about(pilot)
-        about.show(details)
+        about.show(await asyncio.to_thread(app.backend.details, FRIEREN))
         await wait_for(pilot, SYNOPSIS)
         await after_a_moment(pilot, world)
-        assert world.mal.described == [WITNESS.mal_id]
+        assert world.mal.described == [FRIEREN.mal_id, WITNESS.mal_id]
 
 
 @pytest.mark.parametrize(

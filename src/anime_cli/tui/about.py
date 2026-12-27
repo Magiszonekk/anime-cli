@@ -2,7 +2,6 @@
 
 from functools import partial
 from typing import TYPE_CHECKING
-from weakref import WeakKeyDictionary
 
 from textual.app import ComposeResult
 from textual.containers import VerticalScroll
@@ -12,11 +11,11 @@ from textual.timer import Timer
 from textual.widgets import Static
 
 from anime_cli.describe import facts
-from anime_cli.mal import Details, InvalidClientId, MalTitle
+from anime_cli.mal import Details, MalTitle
 from anime_cli.models import Anime
 from anime_cli.text import printable
 from anime_cli.tui import background
-from anime_cli.tui.backend import Access, Backend
+from anime_cli.tui.backend import Access, explain
 from anime_cli.tui.playback import same_title
 
 if TYPE_CHECKING:
@@ -24,10 +23,6 @@ if TYPE_CHECKING:
 
 _DELAY = 0.3  # seconds a title has to stay before MyAnimeList is asked about it
 _MUTED = ".about--muted"
-
-# What can be shown without asking. All screens share it, so a description read beside a list
-# is there at once on the screen of the title.
-_loaded: WeakKeyDictionary[Backend, dict[int, Details]] = WeakKeyDictionary()
 
 
 class About(VerticalScroll, can_focus=False):
@@ -85,8 +80,7 @@ class About(VerticalScroll, can_focus=False):
         With Details there is nothing left to ask for, a screen that has loaded them passes them.
         """
         if isinstance(title, Details):
-            self._cache[title.title.anime.mal_id] = title
-            title = title.title
+            title = title.title  # the backend, where they come from, remembers the rest
         before, self._title = self._title, title
         self._problem = None  # shown once more, so try once more
         if title is None or before is None or not same_title(_anime(title), _anime(before)):
@@ -109,17 +103,13 @@ class About(VerticalScroll, can_focus=False):
         half = max(self.size.height // 2, 1)
         self.scroll_relative(y=direction * half, animate=False, immediate=True)
 
-    @property
-    def _cache(self) -> dict[int, Details]:
-        return _loaded.setdefault(self.app.backend, {})
-
     def _draw(self) -> None:
         """Write what is known about the title, and why that is not all."""
         title = self._title
         if title is None:
             return  # a message, or nothing: there is only what has been written already
         anime = _anime(title)
-        details = None if anime.mal_id is None else self._cache.get(anime.mal_id)
+        details = self.app.backend.known_details(anime)
         name, notes = "", []
         if self._heading:
             name = printable(anime.title)
@@ -148,8 +138,7 @@ class About(VerticalScroll, can_focus=False):
         if details:
             return "MyAnimeList has no synopsis for this title."
         if self._problem:
-            hint = " Press a to change it." if isinstance(self._problem, InvalidClientId) else ""
-            return printable(f"No description. {self._problem}{hint}")
+            return printable(f"No description. {explain(self._problem, 'Press r to try again.')}")
         if self.app.backend.access is Access.NOTHING:
             return "Descriptions need a valid MyAnimeList Client ID. Press a to enter one."
         return "Loading…"
@@ -159,9 +148,10 @@ class About(VerticalScroll, can_focus=False):
         if self._title is None or self._problem:
             return None
         anime = _anime(self._title)
-        if anime.mal_id is None or anime.mal_id in self._asking or anime.mal_id in self._cache:
+        backend = self.app.backend
+        if anime.mal_id is None or anime.mal_id in self._asking or backend.known_details(anime):
             return None
-        return None if self.app.backend.access is Access.NOTHING else anime
+        return None if backend.access is Access.NOTHING else anime
 
     def _catch_up(self) -> None:
         """For when the widget may be visible again, or there may be more to know."""
@@ -187,12 +177,12 @@ class About(VerticalScroll, can_focus=False):
         self._asking.add(anime.mal_id)
         background.run(
             self,
-            partial(_load, self.app.backend, self._cache, anime),
+            partial(self.app.backend.details, anime),
             partial(self._arrived, anime.mal_id),
             partial(self._failed, anime.mal_id, self._changes),
         )
 
-    def _arrived(self, mal_id: int, _: None) -> None:
+    def _arrived(self, mal_id: int, _: Details | None) -> None:
         self._asking.discard(mal_id)
         if self._describes(mal_id):  # else it is there when the cursor comes back
             self._draw()
@@ -220,9 +210,3 @@ class About(VerticalScroll, can_focus=False):
 
 def _anime(title: Anime | MalTitle) -> Anime:
     return title.anime if isinstance(title, MalTitle) else title
-
-
-def _load(backend: Backend, known: dict[int, Details], anime: Anime) -> None:
-    """Run in a thread. The answer is kept also when nobody waits for it any more."""
-    if details := backend.details(anime):  # None if the Client ID was taken away meanwhile
-        known[anime.mal_id] = details

@@ -41,13 +41,23 @@ class NewEpisodes:
     unchecked: list[str]  # why some titles could not be checked, each reason once
 
 
-def explain(error: Exception) -> str:
-    """Say what is wrong, and which key helps where the account window can mend it."""
+def explain(error: Exception, otherwise: str = "") -> str:
+    """Say what is wrong, and which key helps.
+
+    Where the account window can mend it, that is its key. ``otherwise`` is the advice for all
+    other errors, for example "Press r to try again."
+    """
     if isinstance(error, LoginRequired):
-        return f"{error} Press a to {'do it' if error.expired else 'log in'}."
-    if isinstance(error, InvalidClientId):
-        return f"{error} Press a to enter another one."
-    return str(error)
+        advice = f"Press a to {'do it' if error.expired else 'log in'}."
+    elif isinstance(error, InvalidClientId):
+        advice = "Press a to enter another one."
+    else:
+        advice = otherwise
+    text = str(error)
+    if not advice:
+        return text
+    end = "" if text.endswith((".", "!", "?")) else "."
+    return f"{text}{end} {advice}"
 
 
 class _Connection:
@@ -196,6 +206,10 @@ class Backend:
         """Search the video site. Blocks."""
         with self._working():
             return self._provider.search(query)
+
+    def known_details(self, anime: Anime) -> Details | None:
+        """Return what details() has loaded before, None if it has not. Never blocks."""
+        return None if anime.mal_id is None else self._details.get(anime.mal_id)
 
     def details(self, anime: Anime) -> Details | None:
         """Return what MyAnimeList says about a title. Blocks, unless it is already loaded.

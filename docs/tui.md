@@ -121,7 +121,8 @@ przerywa logowanie.
 - Programu da się używać od 80×24 znaków. Panel z opisem pojawia się od 110 kolumn.
 - Stopka mieści się w 80 kolumnach także z włączonym filtrem i w trakcie odcinka. Dlatego nie ma
   w niej palety ani `q`, wymienia je okno pod `?`.
-- Opis z MAL pokazujemy bez zmian, bo umowa API zabrania jego edycji.
+- Opis z MAL pokazujemy bez zmian, bo umowa API zabrania jego edycji. Ładuje się, gdy kursor
+  postoi na tytule przez 0,3 s, więc przewijanie listy nie wysyła zapytań.
 
 ## Moduły
 

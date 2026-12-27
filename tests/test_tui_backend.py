@@ -521,6 +521,17 @@ def test_seasons_and_details_stay_after_a_reconnect(saved, start):
     assert (saved.public.count("season"), saved.public.count("details")) == (1, 1)
 
 
+def test_known_details_are_those_that_were_loaded(saved, start):
+    backend = start()
+    assert backend.known_details(FRIEREN) is None
+
+    details = backend.details(FRIEREN)
+
+    assert backend.known_details(FRIEREN) is details
+    assert backend.known_details(replace(FRIEREN, mal_id=None)) is None
+    assert saved.public.count("details") == 1
+
+
 def test_a_season_needs_a_client_id(saved, start):
     saved.client_id = None
 
@@ -710,3 +721,16 @@ def test_calls_that_are_over_do_not_keep_connections_open(saved, start, site, mo
 )
 def test_errors_that_the_account_window_can_mend_name_its_key(error, said):
     assert explain(error) == said
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (LoginRequired(), "MyAnimeList wants you to log in again. Press a to do it."),
+        (InvalidClientId("It is refused."), "It is refused. Press a to enter another one."),
+        (MalError("Unreachable."), "Unreachable. Press r to try again."),
+        (ProviderUnavailable("timed out"), "timed out. Press r to try again."),
+    ],
+)
+def test_other_errors_get_the_advice_of_the_screen(error, said):
+    assert explain(error, "Press r to try again.") == said
