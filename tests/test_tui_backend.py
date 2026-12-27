@@ -72,7 +72,7 @@ class FakeMal:
         self._call("my_list")
         return list(self.listed.values())
 
-    def progress(self, mal_id):
+    def progress(self, mal_id, timeout=None):
         self._call("progress", mal_id)
         title = self.listed.get(mal_id)
         return title and title.listed, 4
@@ -494,6 +494,62 @@ def test_an_open_session_drops_what_the_previous_account_had_watched(saved, star
 
     assert session.listed is None
     assert session.up_next().number == 1
+
+
+def test_a_session_goes_by_the_later_of_the_two_answers_of_the_list(saved, start):
+    saved.account = account_with(watching(FRIEREN, 1, updated_at=10))
+    backend = start()
+    backend.load_list()
+
+    saved.account.listed = {FRIEREN.mal_id: watching(FRIEREN, 2, updated_at=20)}
+    session = backend.open(FRIEREN, Audio.SUB)
+    assert session.listed.watched == 2  # asked later than the list was loaded
+
+    saved.account.listed = {FRIEREN.mal_id: watching(FRIEREN, 3, updated_at=30)}
+    backend.load_list()
+    assert session.listed.watched == 3  # loaded later than the title was opened
+    assert session.up_next().number == 4
+
+
+@pytest.mark.parametrize("error", [MalError("Could not reach MyAnimeList."), LoginRequired()])
+@pytest.mark.parametrize("failing", ["progress", "my_list"])
+def test_a_failed_request_does_not_hide_what_the_list_has_said(saved, start, failing, error):
+    saved.account = account_with(watching(FRIEREN, 2))
+    backend = start()
+    backend.load_list()
+
+    saved.account.errors[failing] = error
+    if failing == "my_list":
+        with pytest.raises(type(error)):
+            backend.load_list()
+    session = backend.open(FRIEREN, Audio.SUB)
+
+    assert session.up_next().number == 3
+
+
+def test_a_title_is_not_asked_about_right_after_the_list_has_failed(saved, start):
+    saved.account = FakeMal()
+    saved.account.errors["my_list"] = MalError("Could not reach MyAnimeList.")
+    backend = start()
+    with pytest.raises(MalError):
+        backend.load_list()
+
+    backend.open(FRIEREN, Audio.SUB)
+
+    assert saved.account.count("progress") == 0
+
+
+def test_a_loaded_list_ends_the_pause_after_a_failure(saved, start):
+    saved.account = FakeMal()
+    saved.account.errors["progress"] = MalError("Could not reach MyAnimeList.")
+    backend = start()
+    backend.open(FRIEREN, Audio.SUB)
+
+    saved.account.errors.clear()
+    backend.load_list()
+    backend.open(BLEACH, Audio.SUB)
+
+    assert saved.account.count("progress") == 2
 
 
 def test_a_season_is_loaded_once_unless_refreshed(saved, start):

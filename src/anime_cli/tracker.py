@@ -1,5 +1,6 @@
 """Keeps the user's MyAnimeList list in step with what they watch here."""
 
+import time
 from collections.abc import Callable
 from threading import Lock
 
@@ -16,6 +17,10 @@ from anime_cli.mal import (
 )
 from anime_cli.models import Anime
 from anime_cli.text import printable
+from anime_cli.threads import DaemonPool
+
+STATUS_TIMEOUT = 4.0  # seconds for the question about one title, somebody is waiting to watch
+FORGET_AFTER = 60.0  # seconds after which a failed request is no reason any more not to ask
 
 
 class _Login:
@@ -23,12 +28,20 @@ class _Login:
 
     def __init__(self, account: MyAnimeList | None) -> None:
         self.account = account
-        self.failed = False  # after that only send() tries again, so nobody waits twice
+        self.listed: dict[int, ListStatus] = {}  # by MAL id, as titles() has brought it
+        self.failure: MalError | None = None  # of the latest request, None if that went well
+        self.failed_at = 0.0
         self.refusal: MalError | None = None  # MyAnimeList will not have it, until a new login
 
     @property
     def expired(self) -> bool:
         return isinstance(self.refusal, LoginRequired)
+
+    @property
+    def trouble(self) -> MalError | None:
+        """Why not to ask now: it would only make somebody wait for the same answer again."""
+        recent = time.monotonic() - self.failed_at < FORGET_AFTER
+        return self.refusal or (self.failure if recent else None)
 
 
 class Tracker:
@@ -67,28 +80,54 @@ class Tracker:
         """
         self._login = _Login(account)
 
-    def note_refusal(self, account: MyAnimeList, error: LoginRequired) -> None:
-        """Stop using a login that another request found to be no longer accepted."""
+    def note_list(self, account: MyAnimeList, titles: list[MalTitle]) -> None:
+        """Take in a list that was fetched with this account."""
         login = self._login
         if login.account is account:  # not one that has been switched away from
-            login.refusal = error
+            login.failure = None
+            login.listed = {title.anime.mal_id: title.listed for title in titles if title.listed}
+
+    def note_failure(self, account: MyAnimeList, error: MalError) -> None:
+        """Take in what another request with this account has run into."""
+        login = self._login
+        if login.account is account:  # not one that has been switched away from
+            self._note(login, error)
 
     def titles(self) -> list[MalTitle]:
-        """Return the whole list. Without it there is nothing to show, so this can raise."""
-        account = self._login.account
-        return account.my_list() if account else []
+        """Return the whole list. Without it there is nothing to show, so this can raise.
+
+        Right after a failed request it raises that error at once.
+        """
+        login = self._login
+        if login.account is None:
+            return []
+        if trouble := login.trouble:
+            raise trouble.with_traceback(None)
+        try:
+            titles = login.account.my_list()
+        except MalError as error:
+            self._note(login, error)
+            raise
+        self.note_list(login.account, titles)
+        return titles
 
     def status(self, anime: Anime) -> ListStatus | None:
-        """Return what the list says about a title, None if it is not there or not known."""
+        """Return what the list says about a title, None if it is not there or not known.
+
+        When MyAnimeList cannot be asked, this is what titles() has brought.
+        """
         login = self._login
-        if login.account is None or login.failed or login.expired or anime.mal_id is None:
+        if login.account is None or anime.mal_id is None:
             return None
-        try:
-            status = login.account.progress(anime.mal_id)[0]
-        except MalError as error:
-            self._fail(login, error, self._describe(error))
-            return None
-        return status if login is self._login else None
+        if login.trouble is None:
+            try:
+                status = _ask(login.account, anime.mal_id)
+            except MalError as error:
+                self._fail(login, error, self._describe(error))
+            else:
+                login.failure = None
+                return status if login is self._login else None
+        return login.listed.get(anime.mal_id) if login is self._login else None
 
     def send(self) -> bool:
         """Send all finished episodes that are still unsent. Returns False if that failed."""
@@ -98,7 +137,6 @@ class Tracker:
             login = self._login
             if login.account is None or login.expired:
                 return False
-            login.failed = False
             for anime, episode in self._history.unsent():
                 if anime.mal_id is None:
                     continue
@@ -122,6 +160,7 @@ class Tracker:
     def _send(self, login: _Login, mal_id: int, title: str, episode: float) -> None:
         """Put an episode on the list, unless the account is switched before that."""
         status, total = login.account.progress(mal_id)
+        login.failure = None
         changes = changes_for(status, total, episode)
         if not changes or login is not self._login:
             return
@@ -134,12 +173,26 @@ class Tracker:
         if login is self._login:  # nobody wants to hear about an account they have left
             self._report(message)
 
-    def _fail(self, login: _Login, error: MalError, message: str) -> None:
+    def _note(self, login: _Login, error: MalError) -> None:
         if not isinstance(error, Rejected):  # which is about a single title
-            login.failed = True
+            login.failure, login.failed_at = error, time.monotonic()
         if isinstance(error, LoginRequired | InvalidClientId):
             login.refusal = error
+
+    def _fail(self, login: _Login, error: MalError, message: str) -> None:
+        self._note(login, error)
         self._tell(login, message)
+
+
+def _ask(account: MyAnimeList, mal_id: int) -> ListStatus | None:
+    """Ask about one title, and give up after STATUS_TIMEOUT."""
+    # The timeout of httpx is for each step of a request, and a renewal of the login can come on
+    # top. So the whole is waited for here, and what is left behind ends by itself.
+    answer = DaemonPool(1).submit(account.progress, mal_id, STATUS_TIMEOUT)
+    try:
+        return answer.result(STATUS_TIMEOUT)[0]
+    except TimeoutError:
+        raise MalError("Could not reach MyAnimeList: timed out.") from None
 
 
 def changes_for(

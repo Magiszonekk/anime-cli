@@ -104,8 +104,17 @@ class _Session(Session):
 
     @property
     def listed(self) -> ListStatus | None:
-        """What the list said when the title was opened, gone along with that account."""
-        return self._listed if self._opened_with is self._backend._connection else None
+        """What the list says: when the title was opened, or as it has been loaded since.
+
+        The first of these answers is gone along with the account that gave it.
+        """
+        connection = self._backend._connection
+        opened = self._listed if self._opened_with is connection else None
+        loaded = (
+            title.listed for title in connection.listed if title.anime.mal_id == self.anime.mal_id
+        )
+        answers = filter(None, (opened, next(loaded, None)))
+        return max(answers, key=lambda status: status.updated_at, default=None)
 
     @listed.setter
     def listed(self, status: ListStatus | None) -> None:
@@ -287,10 +296,10 @@ class Backend:
                 if connection.user_name is None:
                     connection.user_name = connection.account.user_name()
                 connection.listed = connection.account.my_list()
+                self._tracker.note_list(connection.account, connection.listed)
             except MalError as error:
-                if isinstance(error, LoginRequired):
-                    self._tracker.note_refusal(connection.account, error)
-                elif isinstance(error, InvalidClientId):
+                self._tracker.note_failure(connection.account, error)
+                if isinstance(error, InvalidClientId):
                     connection.client_id_refused = True
                 if connection is self._connection:  # nobody waits for news about an old one
                     raise

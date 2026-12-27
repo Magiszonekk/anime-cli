@@ -1,15 +1,17 @@
 """Decisions about the user's MyAnimeList list, and sending progress to it."""
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock
+from types import SimpleNamespace
 
 import pytest
 
 from anime_cli import tracker as tracker_module
 from anime_cli.history import History, Progress
-from anime_cli.mal import ListState, ListStatus, LoginRequired, MalError, Rejected
+from anime_cli.mal import Airing, ListState, ListStatus, LoginRequired, MalError, MalTitle, Rejected
 from anime_cli.models import Anime
-from anime_cli.tracker import Tracker, changes_for, latest
+from anime_cli.tracker import FORGET_AFTER, STATUS_TIMEOUT, Tracker, changes_for, latest
 
 LENGTH = 1440.0
 FRIEREN = Anime("site", "frieren", "Frieren", mal_id=52991, episode_count=28)
@@ -120,9 +122,26 @@ class FakeAccount:
         self.updates = []  # the counts in the order they were written
         self.gate = None  # holds back the next answer about a title
         self.update_gate = None
+        self.timeouts = []  # of the questions about a title, None for the usual one
 
-    def progress(self, mal_id):
+    def my_list(self):
         self.requests += 1
+        return [
+            MalTitle(
+                Anime("myanimelist", str(number), f"Title {number}", number),
+                Airing.NOW,
+                None,
+                None,
+                None,
+                None,
+                status,
+            )
+            for number, status in self.lists.items()
+        ]
+
+    def progress(self, mal_id, timeout=None):
+        self.requests += 1
+        self.timeouts.append(timeout)
         status = self.lists.get(mal_id)
         if gate := self.gate:
             self.gate = None
@@ -363,3 +382,59 @@ def test_a_refused_title_does_not_hide_the_status_of_others(tracker, account, me
     assert tracker.status(FRIEREN) is None
     assert tracker.status(BLEACH) == account.lists[269]
     assert messages == ["MyAnimeList refused the request (HTTP 404)."]
+
+
+def test_the_fetched_list_answers_for_a_title_that_cannot_be_asked_about(
+    tracker, account, messages
+):
+    account.lists[52991] = listed("watching", 5)
+    tracker.titles()
+    account.errors[52991] = MalError("Unreachable.")
+
+    assert tracker.status(FRIEREN) == listed("watching", 5)
+    assert tracker.status(FRIEREN) == listed("watching", 5)  # without asking again
+    assert account.requests == 2  # the list and one question
+    assert messages == ["Unreachable."]
+
+
+@pytest.mark.parametrize("failing", ["status", "send"])
+def test_the_list_is_not_asked_for_right_after_a_failure(tracker, history, account, failing):
+    account.errors[52991] = MalError("Unreachable.")
+    history.record(FRIEREN, 1, LENGTH, LENGTH)
+    if failing == "status":
+        tracker.status(FRIEREN)
+    else:
+        assert not tracker.send()
+
+    with pytest.raises(MalError, match="Unreachable"):
+        tracker.titles()
+    assert account.requests == 1
+
+
+def test_a_failure_is_forgotten_after_a_minute(tracker, account, monkeypatch):
+    now = 1000.0
+    monkeypatch.setattr(tracker_module, "time", SimpleNamespace(monotonic=lambda: now))
+    account.errors[52991] = MalError("Unreachable.")
+    assert tracker.status(FRIEREN) is None
+    account.errors.clear()
+    account.lists[52991] = listed("watching", 5)
+
+    now += FORGET_AFTER - 1
+    assert tracker.status(FRIEREN) is None
+    now += 2
+    assert tracker.status(FRIEREN) == listed("watching", 5)
+
+
+def test_a_question_about_a_title_is_given_up_after_a_few_seconds(
+    tracker, account, messages, monkeypatch
+):
+    assert STATUS_TIMEOUT == 4
+    monkeypatch.setattr(tracker_module, "STATUS_TIMEOUT", 0.2)
+    account.gate = gate = Gate()  # the answer does not come, whatever the client makes of that
+    began = time.monotonic()
+
+    assert tracker.status(FRIEREN) is None
+    assert time.monotonic() - began < 2
+    assert account.timeouts == [0.2]
+    assert messages == ["Could not reach MyAnimeList: timed out."]
+    gate.opened.set()
