@@ -16,6 +16,9 @@ Textual's property.
 
 Names and texts from a site can hold control characters, which Textual passes on to the terminal.
 Show them through ``text.printable``, and never as markup. notify() does both by itself.
+
+The keys x, a, q and ? work on every screen, so screens do not use them. Give your own bindings a
+description, also those with show=False: the view under ? only lists keys that have one.
 """
 
 from collections.abc import Iterable
