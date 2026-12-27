@@ -241,6 +241,46 @@ def test_skips_a_clip_that_ends_before_the_resume_position(stream, fast):
     assert min(log.positions) > 99
 
 
+class Scripted:
+    """An mpv that says exactly this, for what the real one says only now and then."""
+
+    paused = False
+
+    def __init__(self, *messages):
+        self.messages = list(messages)
+
+    def command(self, *command):
+        pass
+
+    def load(self, url):
+        pass
+
+    def next_message(self, timeout):
+        return self.messages.pop(0)
+
+
+def change(name, value):
+    return {"event": "property-change", "name": name, "data": value}
+
+
+@pytest.mark.parametrize(
+    "then",
+    [change("duration", 10.0), {"event": "end-file", "reason": "eof"}],
+    ids=["length", "end"],
+)
+def test_the_end_of_a_clip_that_is_too_short_is_not_taken_for_the_position(then):
+    """Even when mpv reports the position before the length."""
+    log = Log()
+    mpv = Scripted(change("time-pos", 10.0), then)
+    clip = Stream("https://example.com/removed.m3u8", "A")
+
+    with pytest.raises(player._StreamFailed) as failure:
+        player._play_stream(mpv, clip, 700.0, log.progress, lambda: None)
+
+    assert failure.value.position == 700  # where the next stream goes on
+    assert log.positions == []
+
+
 @needs_mpv
 def test_retries_a_segment_instead_of_skipping_it(stream, server, fast):
     log = Log()

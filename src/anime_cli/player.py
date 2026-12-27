@@ -73,7 +73,7 @@ def play(
     reason = "there are no streams"
     with _Mpv(title, on_pause, stop) as mpv:
         try:
-            # In this order, so that the length is known when the first position comes.
+            # In this order, so that the length is usually known when the first position comes.
             mpv.observe("duration", "time-pos", "pause")
             for stream in streams:
                 mpv.check_stop()
@@ -133,6 +133,10 @@ def _play_stream(
                     raise _StreamFailed(start, "the video is shorter than the part already watched")
                 duration = value
             case {"event": "property-change", "name": "time-pos", "data": int() | float() as value}:
+                # Without the length, a position before the start can be the end of a clip that
+                # is too short. It must not replace what the viewer has already watched.
+                if duration is None and value < start:
+                    continue
                 position = value
                 on_progress(position, duration)
             case {"event": "playback-restart"}:
