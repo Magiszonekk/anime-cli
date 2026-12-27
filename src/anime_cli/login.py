@@ -17,7 +17,7 @@ import threading
 import time
 from collections.abc import Generator, Iterator
 from concurrent.futures import Future
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -468,18 +468,20 @@ class Login(httpx.Auth):
 
     def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
         self._follow()
-        # With a shorter timeout than usual somebody is waiting, and then a renewal is not
-        # waited for longer than that. Otherwise it ends by itself in about the same time, and
-        # the old token can still be used.
+        # With a shorter timeout than usual somebody is waiting, and then a renewal is not waited
+        # for longer than that. Nobody waits forever: a program that has been stopped in the
+        # middle of a renewal goes on holding it.
         limit = request.extensions.get("timeout", {}).get("read")
-        patience = limit if limit is not None and limit < TIMEOUT else None
+        hurried = limit is not None and limit < TIMEOUT
+        patience = limit if hurried else 2 * TIMEOUT  # a renewal ends by itself before that
         issued_before = self._issued
         unrenewed, renewal = None, None  # the token that a renewal is for, and that renewal
         token = self._token
         if time.time() >= token.renew_at:
             unrenewed, renewal = token, self._renew(token)
-            if patience is None:
-                renewal.result()  # if it fails, the old token may still work
+            if not hurried:  # somebody who is goes on with the old token at once
+                with suppress(TimeoutError):  # if it fails, the old token may still work
+                    renewal.result(patience)
         # More than one other token may have to be tried: what somebody else has saved can be
         # out of date too, and then it has to be renewed like our own.
         for more in (2, 1, 0):  # how often it can still be sent again

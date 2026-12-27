@@ -1651,3 +1651,19 @@ def test_reason_is_kept_when_a_lock_file_cannot_be_made(monkeypatch):
 
     with pytest.raises(PermissionError):  # not that the file is missing
         log_out()
+
+
+def test_no_request_waits_forever_for_whoever_holds_the_renewal(site, monkeypatch):
+    """A program that is stopped with Ctrl+Z in the middle of a renewal keeps holding it."""
+    monkeypatch.setattr(login, "TIMEOUT", 0.3)  # the usual one
+    site.issued = 1
+    save_token(renew_in=-1)
+    with open_account(timeout=0.3) as account:
+        with login._locked(login._RENEWAL_LOCK):
+            assert account.user_name() == "tester"  # due, but the old token is still good
+            site.issued = 2  # now it is not
+            with pytest.raises(MalError, match="timed out"):
+                account.user_name()
+        assert site.asked_to_renew.wait(2)
+        with login._locked(login._RENEWAL_LOCK):
+            pass
