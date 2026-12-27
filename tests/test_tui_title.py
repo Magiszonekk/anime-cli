@@ -312,6 +312,24 @@ async def test_a_film_has_one_row_and_no_episode_number_in_the_player(world):
         assert (await world.viewer.video()).title == "Your Name."
 
 
+async def test_a_title_from_mal_is_looked_up_on_the_site_once(world):
+    anime = on_mal(FRIEREN).anime  # its provider_id is not the one of the site
+    world.history.record(FRIEREN, 1, 1400, 1440)
+    async with world.start().run_test(size=NARROW) as pilot:
+        await opened(pilot, anime)
+        assert states(pilot.app)["1"] == "watched"
+        assert on(pilot.app) == 2
+
+        await pilot.press("d")
+        await wait_for(pilot, "English dub")
+        await pilot.press("r")
+        await until(pilot, lambda: "↻" not in screen_text(pilot.app))
+        await playing(pilot, world)
+
+        assert world.site.searches == ["Frieren"]
+        assert states(pilot.app)["2"] == "playing"
+
+
 # Playing
 
 
@@ -632,6 +650,21 @@ async def test_a_title_that_the_site_does_not_have_says_so(world, size):
         assert about.display and about.region.width == size[0]
         assert not browser(pilot.app).display
         assert pilot.app.screen.focused is None
+
+
+async def test_one_escape_leaves_a_title_that_turns_out_to_have_no_episodes(world):
+    world.site.numbers = []
+    world.site.responds.clear()
+    async with world.start().run_test(size=NARROW) as pilot:
+        pilot.app.open_title(FRIEREN)
+        await wait_for(pilot, "Loading…")
+        await pilot.press("i")  # to read while it loads
+        world.site.responds.set()
+        await wait_for(pilot, "lists no episodes")
+
+        await pilot.press("escape")
+
+        await until(pilot, lambda: isinstance(pilot.app.screen, HomeScreen))
 
 
 async def test_a_list_that_is_gone_does_not_get_the_focus_back(world):

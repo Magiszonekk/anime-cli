@@ -290,8 +290,8 @@ class TitleScreen(Screen[None]):
 
     def _arrange(self) -> None:
         """Make the focus and the footer suit what is shown now."""
-        if self.has_class("-wide"):
-            self.remove_class("-info")
+        if self.has_class("-wide") or self.has_class("-empty"):
+            self.remove_class("-info")  # the description is there without it
         covered = self.has_class("-info") or self.has_class("-empty")
         if covered:
             self.set_focus(None)
