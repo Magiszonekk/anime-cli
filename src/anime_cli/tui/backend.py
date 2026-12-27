@@ -5,7 +5,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import date
 from enum import Enum, auto
-from threading import Lock
+from threading import Lock, RLock
 from typing import Any, Self
 
 from anime_cli.credentials import load_client_id
@@ -163,7 +163,8 @@ class Backend:
         self._replaced: list[_Connection] = []  # closed at the end, requests can still use them
         # One item for each call that is using the network. Appending is atomic, += 1 is not.
         self._running: list[None] = []
-        self._changing = Lock()  # for reconnect() and close(), never held during a request
+        self._changing = RLock()  # for reconnect() and close(), never held during a request
+        self._closed = False
 
     @property
     def access(self) -> Access:
@@ -176,7 +177,11 @@ class Backend:
 
         Another program has changed it, and reconnect() takes it over. Only reads local files.
         """
-        return self._connection.opened_from != (load_client_id(), saved_login())
+        try:
+            saved = (load_client_id(), saved_login())
+        except OSError:
+            return False  # there is nothing to take over from a file that cannot be read
+        return self._connection.opened_from != saved
 
     @property
     def user_name(self) -> str | None:
@@ -203,9 +208,10 @@ class Backend:
     def load_list(self) -> None:
         """Send progress that is still unsent, then fetch the user's list again. Blocks.
 
-        Does nothing without an account.
+        Does nothing without an account. Takes over what another program has saved, see outdated.
         """
         with self._working():
+            self._follow()
             connection = self._connection
             if self._access(connection) is Access.ACCOUNT:
                 self._load(connection)
@@ -216,6 +222,7 @@ class Backend:
         It loads the list first, like load_list().
         """
         with self._working():
+            self._follow()
             while True:  # starts over if the user logs out or in meanwhile
                 connection = self._connection
                 if self._access(connection) is not Access.ACCOUNT:
@@ -271,6 +278,7 @@ class Backend:
     def close(self) -> None:
         """Release network connections. Never waits: what is still in use stays open."""
         with self._changing:
+            self._closed = True
             self._tracker.switch(None)  # what is watched from now on waits in the history
             self._replaced.append(self._connection)
             self._connection = _Connection()
@@ -301,6 +309,12 @@ class Backend:
             return last
         self._unreadable = False
         return value
+
+    def _follow(self) -> None:
+        """reconnect() if another program has changed the Client ID or the login."""
+        with self._changing:  # or two callers would open a connection each
+            if not self._closed and self.outdated:
+                self.reconnect()
 
     def _access(self, connection: _Connection) -> Access:
         refusal = self._tracker.refusal  # what sending or asking about one title has found out

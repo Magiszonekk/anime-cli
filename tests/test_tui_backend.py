@@ -3,7 +3,7 @@
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import date
-from threading import Event, Thread
+from threading import Event, RLock, Thread
 
 import pytest
 
@@ -136,9 +136,16 @@ class Saved:
     def __init__(self):
         self.client_id = "id"
         self.account = None
+        self.login = None  # the mark of the login file, a test changes it to act as another program
+        self.opened = 0
+        self.gate = None  # holds back the next account that is opened
         self.public = FakeMal()
 
     def open_account(self, client_id):
+        self.opened += 1
+        if gate := self.gate:
+            self.gate = None
+            gate()
         if self.account is None:
             raise LoginRequired("This needs your MyAnimeList account.")
         return self.account
@@ -193,6 +200,7 @@ def saved(monkeypatch):
     saved = Saved()
     monkeypatch.setattr(backend_module, "load_client_id", lambda: saved.client_id)
     monkeypatch.setattr(backend_module, "open_account", saved.open_account)
+    monkeypatch.setattr(backend_module, "saved_login", lambda: saved.login)
     monkeypatch.setattr(backend_module, "MyAnimeList", lambda client_id: saved.public)
     return saved
 
@@ -610,6 +618,123 @@ def test_the_list_is_loaded_although_the_history_cannot_be_written(
         "MyAnimeList: Frieren, 1 of 4",
         "Cannot use the watch history: database is locked.",
     ]
+
+
+def test_loading_the_list_takes_over_a_login_made_elsewhere(saved, start):
+    saved.account, saved.login = account_with(watching(BLEACH, 7)), "a"
+    backend = start()
+    backend.load_list()
+
+    saved.account, saved.login = account_with(watching(FRIEREN, 2), name="other"), "b"
+    backend.load_list()
+
+    assert backend.user_name == "other"
+    assert [title.anime.title for title in backend.titles()] == ["Frieren"]
+
+
+def test_loading_the_list_notices_a_logout_elsewhere(saved, start):
+    saved.account, saved.login = account_with(watching(BLEACH, 7)), "a"
+    backend = start()
+    backend.load_list()
+
+    saved.account, saved.login = None, None
+    backend.load_list()
+
+    assert backend.access is Access.PUBLIC
+    assert backend.user_name is None and backend.titles() == []
+    with pytest.raises(LoginRequired):
+        backend.new_episodes()
+
+
+def test_loading_the_list_notices_a_client_id_entered_elsewhere(saved, start):
+    saved.client_id = None
+    backend = start()
+
+    saved.client_id = "id"
+    backend.load_list()
+
+    assert backend.access is Access.PUBLIC
+
+
+def test_new_episodes_are_those_of_a_login_made_elsewhere(saved, start):
+    saved.account, saved.login = account_with(watching(FRIEREN, 2)), "a"
+    backend = start()
+    backend.load_list()
+
+    saved.account, saved.login = account_with(watching(BLEACH, 3), name="other"), "b"
+
+    assert [title.anime.title for title, _ in backend.new_episodes().found] == ["Bleach"]
+
+
+def test_an_unchanged_login_is_not_opened_again(saved, start):
+    saved.account, saved.login = FakeMal(), "a"
+    backend = start()
+
+    backend.load_list()
+    backend.new_episodes()
+
+    assert saved.opened == 1
+    assert saved.account.count("user_name") == 1
+
+
+class WatchedRLock:
+    """A reentrant lock that tells when a thread has to wait for it."""
+
+    def __init__(self):
+        self.lock, self.waited_for = RLock(), Event()
+
+    def __enter__(self):
+        if not self.lock.acquire(blocking=False):
+            self.waited_for.set()
+            self.lock.acquire()
+
+    def __exit__(self, *exc_info):
+        self.lock.release()
+
+
+def test_two_loads_take_over_a_change_only_once(saved, start):
+    saved.account, saved.login = FakeMal(), "a"
+    backend = start()
+    backend._changing = lock = WatchedRLock()
+
+    saved.account, saved.login = account_with(watching(FRIEREN, 2), name="other"), "b"
+    saved.gate = gate = Gate()
+    first = in_thread(backend.load_list)
+    assert gate.reached.wait(5)
+    second = in_thread(backend.load_list)
+    assert lock.waited_for.wait(5)
+    gate.opened.set()
+    first.result(5), second.result(5)
+
+    assert saved.opened == 2
+    assert backend.user_name == "other"
+    assert [title.anime.title for title in backend.titles()] == ["Frieren"]
+
+
+def test_nothing_is_taken_over_after_close(saved, start):
+    saved.account, saved.login = FakeMal(), "a"
+    backend = start()
+    backend.close()
+
+    saved.login = "b"
+    backend.load_list()
+
+    assert saved.opened == 1
+    assert backend.access is Access.NOTHING
+
+
+def test_a_login_file_that_cannot_be_read_changes_nothing(saved, start, monkeypatch):
+    saved.account = account_with(watching(BLEACH, 7))
+    backend = start()
+
+    def unreadable():
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(backend_module, "saved_login", unreadable)
+    backend.load_list()
+
+    assert not backend.outdated
+    assert backend.user_name == "tester"
 
 
 def test_a_season_is_loaded_once_unless_refreshed(saved, start):
