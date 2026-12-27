@@ -43,6 +43,7 @@ class Playing:
     position: float | None = None  # None until there is a picture
     duration: float | None = None
     paused: bool = False
+    audio: Audio = Audio.SUB
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +102,7 @@ class Playback:
             and current.playing.anime.provider_id == session.anime.provider_id
         ):
             return
-        request = _Request(Playing(session.anime, episode), session.audio)
+        request = _Request(Playing(session.anime, episode, audio=session.audio), session.audio)
         self._switch_to(request)
         self._start(request, lambda: (session, episode))
 
@@ -119,7 +120,7 @@ class Playback:
                 now.position is None or not is_finished(now.position, now.duration)
             ):
                 return
-        request = _Request(Playing(anime), audio)
+        request = _Request(Playing(anime, audio=audio), audio)
         self._switch_to(request)
         self._start(request, lambda: self._look_up(request))
 
@@ -226,7 +227,7 @@ class Playback:
         if episode is None:
             self._hand_over(self._nothing_left, request)
             return None
-        request.playing = Playing(session.anime, episode)
+        request.playing = Playing(session.anime, episode, audio=request.audio)
         self._hand_over(self._update, request)
         return session, episode
 

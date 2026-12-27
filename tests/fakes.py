@@ -278,7 +278,7 @@ class FakeMal:
         genres, studios = ("Adventure", "Fantasy"), ("Madhouse",)
         return Details(replace(title, listed=None), self.synopsis, genres, studios)
 
-    def open_account(self, client_id=None):
+    def open_account(self, client_id=None, timeout=None):
         if not self.logged_in:
             raise LoginRequired("This needs your MyAnimeList account.")
         return self
@@ -291,7 +291,7 @@ class FakeMal:
         self.fail()
         return list(self.listed.values())
 
-    def progress(self, mal_id):
+    def progress(self, mal_id, timeout=None):
         self.fail()
         title = self.listed.get(mal_id)
         return title and title.listed, 4

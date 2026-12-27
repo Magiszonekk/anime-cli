@@ -4,6 +4,7 @@ This is OAuth 2.0 with PKCE: https://myanimelist.net/apiconfig/references/author
 """
 
 import fcntl
+import hashlib
 import json
 import os
 import secrets
@@ -25,7 +26,7 @@ import httpx
 from platformdirs import user_data_path
 
 from anime_cli.credentials import REDIRECT_URL, get_client_id, write_private
-from anime_cli.mal import USER_AGENT, LoginRequired, MalError, MyAnimeList
+from anime_cli.mal import TIMEOUT, USER_AGENT, LoginRequired, MalError, MyAnimeList
 from anime_cli.threads import DaemonPool
 
 AUTHORIZE_URL = "https://myanimelist.net/v1/oauth2/authorize"
@@ -72,7 +73,17 @@ def is_logged_in() -> bool:
     return token_path().exists()
 
 
-def open_account(client_id: str | None = None) -> MyAnimeList:
+def saved_login() -> str | None:
+    """Return a mark of the saved login, None when there is none.
+
+    Another program can log in or out at any time, and then the mark is another one. It also
+    changes when the login is renewed.
+    """
+    token = _Token.saved()
+    return None if token is None else hashlib.sha256(token.refresh.encode()).hexdigest()
+
+
+def open_account(client_id: str | None = None, timeout: float = TIMEOUT) -> MyAnimeList:
     """Open MyAnimeList as the user who is logged in.
 
     Without a Client ID it uses the saved one, and asks for it in the terminal if there is none.
@@ -80,7 +91,7 @@ def open_account(client_id: str | None = None) -> MyAnimeList:
     if (token := _Token.saved()) is None:
         raise LoginRequired("This needs your MyAnimeList account.")
     client_id = client_id or get_client_id()
-    return MyAnimeList(client_id, Login(client_id, token))
+    return MyAnimeList(client_id, Login(client_id, token), timeout=timeout)
 
 
 class LoginAttempt:
@@ -90,6 +101,7 @@ class LoginAttempt:
     """
 
     url: str  # the page on which the user allows access
+    listening: bool  # if not, the port is taken and the last address has to be pasted
 
     def __init__(self, client_id: str) -> None:
         """Get ready for the answer. Checks the Client ID, so it blocks and can raise MalError."""
@@ -118,6 +130,7 @@ class LoginAttempt:
         else:
             # The number is how often it looks whether it has to stop.
             threading.Thread(target=self._server.serve_forever, args=(0.05,), daemon=True).start()
+        self.listening = self._server is not None
 
     def open_browser(self) -> bool:
         """Open the page in a browser on this computer. Returns False if there is none.

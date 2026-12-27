@@ -308,18 +308,19 @@ async def test_a_changed_account_drops_the_running_load_and_starts_another():
         app.account_changed()
         assert started.entered.wait(WAIT)
         assert app.backend.calls[-3:] == ["load_list", "reconnect", "load_list"]
+        await until(pilot, lambda: listener.heard == [None])  # the old titles are gone at once
 
         dropped.open.set()
         dropped.thread.join(WAIT)  # its result is on the way now
         await asyncio.sleep(0)
         await pilot.pause()
-        assert listener.heard == []
+        assert listener.heard == [None]
         job = app._list_job
         app.load_list()  # the new one is still running
         assert app._list_job is job
 
         started.open.set()
-        await until(pilot, lambda: listener.heard == [None])
+        await until(pilot, lambda: listener.heard == [None, None])
 
 
 @pytest.mark.anyio

@@ -120,6 +120,11 @@ class AnimeApp(App[None]):
         self.screen_change_signal.subscribe(self, self._screen_changed)
         self.load_list()
 
+    @property
+    def list_loading(self) -> bool:
+        """Whether the user's MyAnimeList list is on its way."""
+        return self._list_job is not None
+
     def load_list(self) -> None:
         """Fetch the user's MyAnimeList list in the background."""
         if self._list_job is None:
@@ -134,6 +139,7 @@ class AnimeApp(App[None]):
             self._list_job.cancel()
             self._list_job = None
         self.load_list()
+        self.titles_changed.publish(None)  # at once, what came from the old account is gone
 
     def open_title(self, anime: Anime, audio: Audio = Audio.SUB) -> None:
         """Show the screen of a title."""

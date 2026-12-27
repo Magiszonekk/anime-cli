@@ -11,7 +11,7 @@ from typing import Any, Self
 from anime_cli.credentials import load_client_id
 from anime_cli.history import History, Progress
 from anime_cli.library import Title, combine, find_new_episodes
-from anime_cli.login import open_account
+from anime_cli.login import open_account, saved_login
 from anime_cli.mal import (
     Details,
     InvalidClientId,
@@ -70,6 +70,7 @@ class _Connection:
     def __init__(self) -> None:
         self.public: MyAnimeList | None = None  # needs only the Client ID, None without one
         self.account: MyAnimeList | None = None
+        self.opened_from: tuple[str | None, str | None] = (None, None)  # Client ID and login
         self.client_id_refused = False
         self.user_name: str | None = None
         self.listed: list[MalTitle] = []  # the user's list as last fetched
@@ -79,7 +80,9 @@ class _Connection:
     def saved(cls) -> Self:
         """Open what is saved now. This only reads local files."""
         connection = cls()
-        if client_id := load_client_id():
+        client_id = load_client_id()
+        connection.opened_from = (client_id, saved_login())
+        if client_id:
             connection.public = MyAnimeList(client_id)
             with suppress(LoginRequired):  # there is no login that can be read
                 connection.account = open_account(client_id)
@@ -142,6 +145,14 @@ class Backend:
     def access(self) -> Access:
         """What can be used now. A login that MyAnimeList no longer accepts does not count."""
         return self._access(self._connection)
+
+    @property
+    def outdated(self) -> bool:
+        """Whether the saved Client ID or login is no longer the one that is in use.
+
+        Another program has changed it, and reconnect() takes it over. Only reads local files.
+        """
+        return self._connection.opened_from != (load_client_id(), saved_login())
 
     @property
     def user_name(self) -> str | None:

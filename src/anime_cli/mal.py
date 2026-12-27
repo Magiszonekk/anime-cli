@@ -13,6 +13,7 @@ from anime_cli.models import Anime
 
 API = "https://api.myanimelist.net/v2/"
 USER_AGENT = f"anime-cli/{__version__} (+https://github.com/Magiszonekk/anime-cli)"
+TIMEOUT = 15.0  # seconds that MyAnimeList gets for an answer
 SEASONS = ("winter", "spring", "summer", "fall")
 NOT_SHOWS = ("music", "pv", "cm")  # music videos, trailers and commercials
 # What _title() reads, on top of the id and title that every answer has.
@@ -101,13 +102,14 @@ class MyAnimeList:
         client_id: str,
         login: httpx.Auth | None = None,
         transport: httpx.BaseTransport | None = None,
+        timeout: float = TIMEOUT,
     ) -> None:
         self._client = httpx.Client(
             base_url=API,
             auth=login,
             transport=transport,
             headers={"User-Agent": USER_AGENT} | ({} if login else {"X-MAL-CLIENT-ID": client_id}),
-            timeout=httpx.Timeout(15, connect=5),
+            timeout=httpx.Timeout(timeout, connect=min(timeout, 5)),
         )
 
     def close(self) -> None:
@@ -156,10 +158,16 @@ class MyAnimeList:
         )
         return [_title(item["node"], item["list_status"]) for item in items]
 
-    def progress(self, mal_id: int) -> tuple[ListStatus | None, int | None]:
-        """Return what the user's list says about a title, and how many episodes it has."""
+    def progress(
+        self, mal_id: int, timeout: float | None = None
+    ) -> tuple[ListStatus | None, int | None]:
+        """Return what the user's list says about a title, and how many episodes it has.
+
+        ``timeout`` replaces the usual one, for when somebody is waiting to watch.
+        """
         fields = "num_episodes,my_list_status{is_rewatching}"
-        node = self._request("GET", f"anime/{mal_id}", params={"fields": fields})
+        limit = httpx.USE_CLIENT_DEFAULT if timeout is None else timeout
+        node = self._request("GET", f"anime/{mal_id}", params={"fields": fields}, timeout=limit)
         listed = node.get("my_list_status")
         return _list_status(listed) if listed else None, node["num_episodes"] or None
 

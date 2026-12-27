@@ -198,8 +198,8 @@ class HomeScreen(Screen[None]):
     # News
 
     def _titles_changed(self, _: None) -> None:
-        self.list_loading = False
         self._access = self.app.backend.access
+        self.list_loading = self.app.list_loading and self._access is Access.ACCOUNT
         self._show_account()
         for pane in self._panes:
             pane.titles_changed()
