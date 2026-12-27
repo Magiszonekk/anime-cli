@@ -256,11 +256,18 @@ def latest(
 ) -> Progress | None:
     """Return the viewing to go on from: the last one here, or a later one from elsewhere.
 
-    ``watched_up_to`` is the highest episode finished here.
+    ``watched_up_to`` is the highest episode finished here. None means from the start.
     """
+    if status and status.is_rewatching and (not here or status.updated_at > here.updated_at):
+        # The count has started again, what was finished here before says nothing.
+        return _counted(status) if status.watched else None
     if status is None or status.watched <= watched_up_to:
         return here  # the list knows nothing new, it may just have got a score
     if here and (status.updated_at <= here.updated_at or status.watched < here.episode):
         return here
-    # The list only counts finished episodes, it does not know their length.
+    return _counted(status)
+
+
+def _counted(status: ListStatus) -> Progress:
+    """The viewing that the list's count stands for. It does not know the length of episodes."""
     return Progress(status.watched, 1.0, 1.0, watched=True, updated_at=status.updated_at)

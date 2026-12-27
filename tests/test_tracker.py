@@ -76,6 +76,19 @@ def test_rewatch_only_moves_the_count():
         pytest.param(viewing(2, 600), 5, listed("watching", 5, 200), 2, id="went back here"),
         pytest.param(viewing(9, 600), 0, listed("watching", 5, 200), 9, id="skipped ahead here"),
         pytest.param(viewing(1, LENGTH, 300), 1, listed("completed", 28), 1, id="again from 1"),
+        pytest.param(
+            viewing(3), 3, listed("completed", 1, 200, is_rewatching=True), 1, id="rewatching"
+        ),
+        pytest.param(
+            viewing(3), 3, listed("completed", 0, 200, is_rewatching=True), None, id="rewatch new"
+        ),
+        pytest.param(
+            viewing(1, 600, 300),
+            3,
+            listed("completed", 0, 200, is_rewatching=True),
+            1,
+            id="rewatched here since",
+        ),
     ],
 )
 def test_latest(here, watched_up_to, status, episode):

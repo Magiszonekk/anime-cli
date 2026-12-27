@@ -1,5 +1,6 @@
 """What the screens get from the rest of the program, with a fake site, player and accounts."""
 
+import time
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import date
@@ -749,6 +750,23 @@ def test_the_name_is_only_there_once_the_list_is(saved, start):
     backend.load_list()
 
     assert backend.user_name == "tester"
+
+
+@pytest.mark.parametrize(("count", "last", "following"), [(1, 1, 2), (0, None, 1)])
+def test_a_rewatch_started_on_the_list_goes_by_its_count(
+    saved, start, history, count, last, following
+):
+    for number in (1, 2, 3):
+        history.record(FRIEREN, number, LENGTH, LENGTH)
+    status = ListStatus(ListState.COMPLETED, count, time.time() + 60, is_rewatching=True)
+    saved.account = account_with(on_mal(FRIEREN, listed=status))
+    backend = start()
+    backend.load_list()
+
+    [title] = backend.titles()
+    assert (title.last and title.last.episode) == last
+    assert title.is_unfinished
+    assert backend.open(FRIEREN, Audio.SUB).up_next().number == following
 
 
 def test_a_season_is_loaded_once_unless_refreshed(saved, start):
