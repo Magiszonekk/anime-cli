@@ -25,7 +25,7 @@ from tui_fakes import WAIT, screen_text, until, wait_for
 from anime_cli import credentials, login, mal
 from anime_cli.credentials import client_id_path, load_client_id, write_private
 from anime_cli.history import History
-from anime_cli.login import is_logged_in, token_path
+from anime_cli.login import is_logged_in, log_out, token_path
 from anime_cli.tui import app as tui
 from anime_cli.tui.account import AccountScreen
 from anime_cli.tui.backend import Access
@@ -684,6 +684,81 @@ async def test_the_keys_of_the_app_are_text_in_the_fields(start):
 
         assert app.screen.query_one("#pasted").value == "xa?q"
         assert app.is_running and isinstance(app.screen, AccountScreen)
+
+
+@pytest.mark.anyio
+async def test_a_login_from_another_terminal_is_there_when_the_window_opens(site, start):
+    save_client_id()
+    app = start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        save_login(site)  # `anime login` in another terminal
+
+        await open_window(pilot, "close")
+
+        await wait_for(pilot, "Logged in as tester.")
+        assert "no longer accepts" not in screen_text(app)
+
+
+@pytest.mark.anyio
+async def test_a_logout_from_another_terminal_is_there_when_the_window_opens(site, start):
+    save_client_id()
+    save_login(site)
+    app = start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await until(pilot, lambda: app.backend.user_name == "tester")
+        log_out()  # `anime logout`
+
+        await open_window(pilot, "log-in")
+
+        assert "no longer accepts" not in screen_text(app)
+        assert app.backend.access is Access.PUBLIC
+
+
+@pytest.mark.anyio
+async def test_a_client_id_from_another_terminal_is_there_when_the_window_opens(start):
+    app = start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        save_client_id()  # `anime season` has asked for it
+
+        await open_window(pilot, "log-in")
+
+        assert "refused" not in screen_text(app)
+        assert app.backend.access is Access.PUBLIC
+
+
+@pytest.mark.parametrize("button", ["log-in", "other-id", "cancel"])
+@pytest.mark.anyio
+async def test_a_button_pressed_after_a_login_elsewhere_shows_the_account(
+    site, start, browser, button
+):
+    save_client_id()
+    app = start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await open_window(pilot, "log-in")
+        if button == "cancel":
+            await log_in_until_the_address(pilot)
+            await until(pilot, lambda: browser.opened)
+        opened = list(browser.opened)
+        save_login(site)  # `anime login` in another terminal, while the window stays open
+
+        await pilot.click(f"#{button}")
+
+        await wait_for(pilot, "Logged in as tester.")
+        assert browser.opened == opened  # nothing more to allow
+
+
+@pytest.mark.anyio
+async def test_save_after_the_client_id_was_entered_elsewhere_goes_on(start, browser):
+    app = start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await open_window(pilot, "client-id")
+        save_client_id()  # in another terminal, while the window stays open
+
+        await pilot.press("enter")  # with the field still empty
+
+        await on(pilot, "close")  # not "Log in", a second enter would start one
+        assert "This is optional" in screen_text(app)
+        assert browser.opened == []
 
 
 # Quits while MyAnimeList keeps it waiting, and notes when it was told to.

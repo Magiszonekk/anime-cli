@@ -204,6 +204,7 @@ class AccountScreen(ModalScreen[None]):
         window.border_title = "MyAnimeList account"
         window.border_subtitle = "esc to close"
         self.app.titles_changed.subscribe(self, self._titles_changed)
+        self._take_over()  # before anything is said about it
         self._show_access()
 
     def on_unmount(self) -> None:
@@ -227,7 +228,11 @@ class AccountScreen(ModalScreen[None]):
             case "save":
                 self._save_client_id()
             case "other-id":
-                self._ask_for_client_id()
+                self._take_over()
+                if self.app.backend.access is Access.ACCOUNT:
+                    self._show_access()  # another terminal has logged in
+                else:
+                    self._ask_for_client_id()
             case "log-in":
                 self._log_in()
             case "copy":
@@ -236,6 +241,7 @@ class AccountScreen(ModalScreen[None]):
                 self._paste()
             case "cancel":
                 self._give_up()
+                self._take_over()
                 self._show_access()
                 self._hold_back_login()
             case "log-out":
@@ -256,6 +262,11 @@ class AccountScreen(ModalScreen[None]):
         return login.url if login else None
 
     # The steps
+
+    def _take_over(self) -> None:
+        """Start using what another program, like anime login, has saved meanwhile."""
+        if self.app.backend.outdated:
+            self.app.account_changed()
 
     def _show_access(self, note: str = "") -> None:
         """Show what comes next for the access there is, with a note on what has happened."""
@@ -328,8 +339,13 @@ class AccountScreen(ModalScreen[None]):
             return
         value = self.query_one("#client-id", Input).value
         if not value.strip():
-            self._say("#client-message", "Paste the Client ID into the field first.")
-            self.query_one("#client-id").focus()
+            if self.app.backend.outdated:  # it has been entered in another terminal
+                self.app.account_changed()
+                self._show_access()
+                self._hold_back_login()
+            else:
+                self._say("#client-message", "Paste the Client ID into the field first.")
+                self.query_one("#client-id").focus()
             return
         self._checking = True
         self._say("#client-message", "Checking with MyAnimeList…")
@@ -354,6 +370,10 @@ class AccountScreen(ModalScreen[None]):
     # The login
 
     def _log_in(self) -> None:
+        self._take_over()
+        if self.app.backend.access is Access.ACCOUNT:
+            self._show_access()  # another terminal has logged in, nothing is left to do
+            return
         client_id = load_client_id()
         if client_id is None:  # removed meanwhile
             self._ask_for_client_id()
