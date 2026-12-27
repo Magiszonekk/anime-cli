@@ -468,6 +468,27 @@ async def test_play_next_keeps_the_audio_of_what_is_playing(app, backend, viewer
         assert "/dub/" in viewer.urls[-1][0]
 
 
+@pytest.mark.parametrize(
+    ("numbers", "last"), [([1], 1), ([1, 2, 3], 3)], ids=["a film", "the newest episode"]
+)
+@pytest.mark.anyio
+async def test_play_next_leaves_the_end_on_when_nothing_comes_next(
+    numbers, last, app, backend, site, viewer
+):
+    site.numbers = numbers
+    async with app.run_test():
+        play(app, backend.open(FRIEREN, Audio.SUB), last)
+        video = await viewer.video()
+        video.move(LENGTH - 60)  # counts as watched, but there is still something to see
+        await until(lambda: app.playback.playing.position == LENGTH - 60)
+
+        app.playback.play_next(FRIEREN, Audio.SUB)
+
+        assert app.playback.playing.position == LENGTH - 60
+        assert app.notified == [("Frieren: nothing left to watch for now.", {"markup": False})]
+        assert len(backend.opened) == 1
+
+
 @pytest.mark.anyio
 async def test_play_next_moves_on_from_an_episode_that_is_as_good_as_over(
     app, session, viewer, history
