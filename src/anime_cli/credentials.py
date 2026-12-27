@@ -67,7 +67,13 @@ def _ask_for_client_id() -> None:
 def write_private(path: Path, text: str) -> None:
     """Replace a file with one that only the user can read."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Temporary files are created with these permissions, so it is never readable by others.
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as file:
-        file.write(text)
-    os.replace(file.name, path)
+    name = None
+    try:
+        # Temporary files are created with these permissions, never readable by others.
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as file:
+            name = file.name
+            file.write(text)
+        os.replace(name, path)
+    finally:
+        if name is not None:
+            Path(name).unlink(missing_ok=True)  # it is still there if anything has failed

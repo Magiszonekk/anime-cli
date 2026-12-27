@@ -124,3 +124,29 @@ def test_client_id_that_cannot_be_checked_is_not_saved(monkeypatch, typed):
             attempt()
         assert caught.type is MalError
     assert load_client_id() is None
+
+
+@pytest.mark.parametrize("failing", ["write", "replace"])
+def test_no_temporary_file_is_left_when_saving_fails(monkeypatch, tmp_path, failing):
+    target = tmp_path / "private" / "file"
+    write_private(target, "old")
+
+    def full_disk(*args):
+        raise OSError(28, "No space left on device")
+
+    if failing == "write":
+        make = credentials.tempfile.NamedTemporaryFile
+
+        def make_on_full_disk(*args, **kwargs):
+            file = make(*args, **kwargs)
+            monkeypatch.setattr(file, "write", full_disk)
+            return file
+
+        monkeypatch.setattr(credentials.tempfile, "NamedTemporaryFile", make_on_full_disk)
+    else:
+        monkeypatch.setattr(credentials.os, "replace", full_disk)
+
+    with pytest.raises(OSError, match="No space left"):
+        write_private(target, "new")
+    assert [path.name for path in target.parent.iterdir()] == ["file"]
+    assert target.read_text() == "old"
