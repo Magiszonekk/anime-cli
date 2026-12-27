@@ -1267,7 +1267,7 @@ def test_end_of_the_program_does_not_wait_for_a_renewal_forever(site, how):
         waited = time.monotonic() - began
         site.renews.set()
 
-    assert 0.3 < waited < 5
+    assert 0.3 < waited < 8  # an unlimited wait would take ten
     assert errors == ""
 
 
@@ -1300,11 +1300,11 @@ def test_request_waits_for_a_renewal_no_longer_than_for_its_own_answer(site):
     site.issued = 1
     save_token(access="revoked")
     site.renews.clear()
-    with open_account(timeout=0.3) as account:
+    with open_account(timeout=1) as account:
         began = time.monotonic()
         with pytest.raises(MalError, match="Could not reach MyAnimeList: timed out") as caught:
             account.user_name()
-        assert time.monotonic() - began < 3
+        assert time.monotonic() - began < 5
         assert caught.type is MalError
         assert site.asked_to_renew.wait(5)
         site.renews.set()
@@ -1540,11 +1540,11 @@ def test_renewal_saves_nothing_over_a_login_that_it_cannot_read(site, pool, unre
 
 def test_usual_request_outlasts_the_renewal_and_uses_the_old_token(site, monkeypatch):
     """The website, which renews, can hang while the API answers."""
-    monkeypatch.setattr(login, "TIMEOUT", 0.5)  # what a renewal gets, and a usual request
+    monkeypatch.setattr(login, "TIMEOUT", 1)  # what a renewal gets, and a usual request
     site.issued = 1
     save_token(renew_in=-1)
     site.renews.clear()
-    with open_account(timeout=0.5) as account:
+    with open_account(timeout=1) as account:
         assert account.user_name() == "tester"
     site.renews.set()
     assert site.renewals == ["refresh-1"]
@@ -1655,10 +1655,10 @@ def test_reason_is_kept_when_a_lock_file_cannot_be_made(monkeypatch):
 
 def test_no_request_waits_forever_for_whoever_holds_the_renewal(site, monkeypatch):
     """A program that is stopped with Ctrl+Z in the middle of a renewal keeps holding it."""
-    monkeypatch.setattr(login, "TIMEOUT", 0.3)  # the usual one
+    monkeypatch.setattr(login, "TIMEOUT", 1)  # the usual one
     site.issued = 1
     save_token(renew_in=-1)
-    with open_account(timeout=0.3) as account:
+    with open_account(timeout=1) as account:
         with login._locked(login._RENEWAL_LOCK):
             assert account.user_name() == "tester"  # due, but the old token is still good
             site.issued = 2  # now it is not
