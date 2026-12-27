@@ -3,6 +3,7 @@
 This is OAuth 2.0 with PKCE: https://myanimelist.net/apiconfig/references/authorization
 """
 
+import fcntl
 import json
 import os
 import secrets
@@ -11,8 +12,9 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from concurrent.futures import Future
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,12 +26,19 @@ from platformdirs import user_data_path
 
 from anime_cli.credentials import REDIRECT_URL, get_client_id, write_private
 from anime_cli.mal import USER_AGENT, LoginRequired, MalError, MyAnimeList
+from anime_cli.threads import DaemonPool
 
 AUTHORIZE_URL = "https://myanimelist.net/v1/oauth2/authorize"
 TOKEN_URL = "https://myanimelist.net/v1/oauth2/token"
 # A login can be renewed for a month, and every renewal starts a new month. Doing it on each day
 # of use means that only a break of a month needs a new login.
 RENEW_AFTER = 24 * 60 * 60  # seconds
+# Lock files next to the token. The first is only held while the token file is read or written,
+# the second while the login is renewed, which takes a request.
+_FILE_LOCK = "mal-token.lock"
+_RENEWAL_LOCK = "mal-token.renewal.lock"
+# Taken together with those: on some file systems a lock file does not keep threads apart.
+_THREAD_LOCKS = {_FILE_LOCK: threading.Lock(), _RENEWAL_LOCK: threading.Lock()}
 _BROWSER_TIMEOUT = 1.0  # seconds, open_browser() does not wait longer than this
 _TEXT_BROWSERS = ("elinks", "links", "links2", "lynx", "w3m", "www-browser")
 # What xdg-open tries when BROWSER is not set, without the text browsers at the end of its list.
@@ -68,10 +77,8 @@ def open_account(client_id: str | None = None) -> MyAnimeList:
 
     Without a Client ID it uses the saved one, and asks for it in the terminal if there is none.
     """
-    try:
-        token = _Token(**json.loads(token_path().read_text()))
-    except (FileNotFoundError, ValueError, TypeError):
-        raise LoginRequired("This needs your MyAnimeList account. Log in: anime login") from None
+    if (token := _Token.saved()) is None:
+        raise LoginRequired("This needs your MyAnimeList account. Log in: anime login")
     client_id = client_id or get_client_id()
     return MyAnimeList(client_id, Login(client_id, token))
 
@@ -163,6 +170,10 @@ class LoginAttempt:
             self._changed.notify_all()
         self._stop_listening()
 
+    def _wake(self) -> None:
+        with self._changed:
+            self._changed.notify_all()
+
     def _take(self, answer: dict[str, str]) -> None:
         with self._changed:
             self._answer = self._answer or answer  # the first one counts
@@ -177,17 +188,8 @@ class LoginAttempt:
 
     def _exchange(self, code: str) -> "Future[_Token]":
         """Ask for the tokens in another thread, so that close() can end wait() meanwhile."""
-        issued: Future[_Token] = Future()
-
-        def ask() -> None:
-            try:
-                issued.set_result(self._request_token(code))
-            except Exception as error:
-                issued.set_exception(error)
-            with self._changed:
-                self._changed.notify_all()
-
-        threading.Thread(target=ask, daemon=True).start()
+        issued = DaemonPool(1).submit(self._request_token, code)
+        issued.add_done_callback(lambda _: self._wake())
         return issued
 
     def _request_token(self, code: str) -> "_Token":
@@ -226,7 +228,19 @@ def log_in() -> None:
 
 
 def log_out() -> None:
-    token_path().unlink(missing_ok=True)
+    """Forget the login. Does not wait for a renewal that is running."""
+    with _locked(_FILE_LOCK):
+        token_path().unlink(missing_ok=True)
+
+
+@contextmanager
+def _locked(name: str) -> Iterator[None]:
+    """Keep other threads and other programs out, with a lock file next to the token."""
+    path = token_path().with_name(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _THREAD_LOCKS[name], path.open("a") as file:  # closing it lets the lock go
+        fcntl.flock(file, fcntl.LOCK_EX)
+        yield
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +248,14 @@ class _Token:
     access: str
     refresh: str
     renew_at: float
+
+    @classmethod
+    def saved(cls) -> Self | None:
+        """Return the saved login, None if there is none that can be read."""
+        try:
+            return cls(**json.loads(token_path().read_text()))
+        except (FileNotFoundError, ValueError, TypeError):
+            return None
 
     @classmethod
     def issued(cls, response: httpx.Response) -> Self:
@@ -245,54 +267,145 @@ class _Token:
             raise MalError("MyAnimeList answered in an unexpected way. Try again later.") from error
 
     def save(self) -> None:
+        """Save a new login, whatever was saved before."""
+        with _locked(_FILE_LOCK):
+            self._write()
+
+    def save_renewed(self, replaced: Self) -> bool:
+        """Save a renewed token, unless the file no longer holds ``replaced``.
+
+        Then somebody has logged in meanwhile, which wins, and the result is False.
+        """
+        with _locked(_FILE_LOCK):
+            saved = self.saved()
+            if saved is None:
+                raise LoginRequired  # logged out while it was being renewed
+            if saved != replaced:
+                return False
+            self._write()
+            return True
+
+    def _write(self) -> None:
         write_private(token_path(), json.dumps(asdict(self)))
 
 
 class Login(httpx.Auth):
-    """Signs requests as the user and renews the token when it is time."""
+    """Signs requests as the user and renews the token when it is time.
 
-    requires_response_body = True
+    A renewal revokes the token that it replaces. So there is only one at a time, and it first
+    looks whether the saved token has been replaced already.
+    """
 
     def __init__(self, client_id: str, token: _Token) -> None:
         self._client_id = client_id
-        self._token = token
+        # The token to sign with, and how many times one was taken over from the file. One
+        # value, so that no thread sees the one without the other.
+        self._in_use = (token, 0)
+        self._in_file = token  # what was last seen there, not in use if saving has failed
+        self._issued: _Token | None = None  # what the latest renewal of this object brought
+        self._attempts = 0  # renewals that have ended, well or not
+        self._failure: MalError | None = None  # of the latest one
+        self._read = threading.local()  # .taken: the count at this thread's latest read
+
+    @property
+    def _token(self) -> _Token:
+        return self._in_use[0]
 
     def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
-        renewal = None
-        if time.time() >= self._token.renew_at:
-            renewal = yield from self._renew(request)  # if it fails, the old token may still work
-        request.headers["Authorization"] = f"Bearer {self._token.access}"
-        response = yield request
-        if response.status_code != 401:
-            return
-        if renewal is None:
-            renewal = yield from self._renew(request)
-            if renewal == 200:
-                request.headers["Authorization"] = f"Bearer {self._token.access}"
-                yield request
+        issued_before = self._issued
+        token, failure = self._token, None
+        if time.time() >= token.renew_at:
+            failure = self._renew(token)  # if it fails, the old token may still work
+        # More than one other token may have to be tried: what somebody else has saved can be
+        # out of date too, and then it has to be renewed like our own.
+        for more in (2, 1, 0):  # how often it can still be sent again
+            token, taken = self._in_use
+            if request.method == "GET":
+                self._read.taken = taken
+            elif getattr(self._read, "taken", taken) != taken:
+                # A token from the file can belong to another account, and then what was read
+                # from one list would be written to another.
+                raise MalError("The MyAnimeList login has changed meanwhile.")
+            request.headers["Authorization"] = f"Bearer {token.access}"
+            response = yield request
+            if response.status_code != 401 or not more:
                 return
-        # The caller would take the answer to the renewal for the answer to its own request.
-        if renewal in (200, 400, 401):
-            raise LoginRequired
-        raise MalError(f"MyAnimeList could not renew your login (HTTP {renewal}).")
+            if self._token != token:
+                continue  # replaced meanwhile, by another request
+            brand_new = token is self._issued and token is not issued_before
+            if failure := failure or self._renew(token, brand_new):
+                raise failure  # the 401 would read as the end of the login, an outage is not
 
-    def _renew(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, int]:
-        """Try to replace the token. Returns the HTTP status, 200 means that it worked."""
-        response = yield httpx.Request(
-            "POST",
-            TOKEN_URL,
-            headers={"User-Agent": USER_AGENT},
-            data={
-                "client_id": self._client_id,
-                "grant_type": "refresh_token",
-                "refresh_token": self._token.refresh,
-            },
-            extensions=request.extensions,  # the timeout is in there
-        )
-        if response.status_code == 200:
-            self._token = _Token.issued(response)
-            self._token.save()
-        return response.status_code
+    def _renew(self, old: _Token, brand_new: bool = False) -> MalError | None:
+        """Get another token than ``old``. Returns None, or why there is none to be had.
+
+        A request that finds a renewal running waits for it and shares what comes of it.
+        ``brand_new`` says that ``old`` was renewed for the very request that it was refused to.
+        """
+        attempts = self._attempts
+        try:
+            with _locked(_RENEWAL_LOCK):
+                if self._token != old:
+                    return None  # another request has done it meanwhile
+                if brand_new and _Token.saved() == old:
+                    return LoginRequired()  # nobody has replaced it, it is just no good
+                if self._attempts == attempts:  # none has ended while this one was waiting
+                    self._failure = self._replace(old)
+                    self._attempts += 1
+                return self._failure
+        except OSError as error:  # the lock file or the token cannot be written
+            raise MalError(f"Could not update your MyAnimeList login: {error}.") from error
+
+    def _replace(self, old: _Token) -> MalError | None:
+        """Take the token that somebody else has saved, or else ask for a new one."""
+        saved = _Token.saved()
+        if saved is None:
+            raise LoginRequired  # logged out
+        if saved != self._in_file:
+            self._take(saved)
+            return None
+        try:
+            response = httpx.post(
+                TOKEN_URL,
+                headers={"User-Agent": USER_AGENT},
+                data={
+                    "client_id": self._client_id,
+                    "grant_type": "refresh_token",
+                    "refresh_token": old.refresh,
+                },
+                timeout=httpx.Timeout(15, connect=5),
+            )
+        except httpx.HTTPError as error:
+            reason = str(error) or type(error).__name__
+            return MalError(f"Could not reach MyAnimeList: {reason}.")
+        if response.status_code in (400, 401):
+            # Somebody may have logged in meanwhile, which revokes what this one had.
+            saved = _Token.saved()
+            if saved is None or saved == self._in_file:
+                return LoginRequired()
+            self._take(saved)
+            return None
+        if response.status_code != 200:
+            status = response.status_code
+            return MalError(f"MyAnimeList could not renew your login (HTTP {status}).")
+        try:
+            token = _Token.issued(response)
+        except MalError as error:
+            return error
+        try:
+            if token.save_renewed(self._in_file):  # raises LoginRequired after a logout
+                self._in_file = token
+        except OSError:
+            self._in_use = (token, self._in_use[1])  # the old one is revoked, keep this one
+            raise
+        self._issued = token
+        self._in_use = (token, self._in_use[1])  # after _issued, other threads act on this
+        return None
+
+    def _take(self, saved: _Token) -> None:
+        """Go on with what somebody else has saved: a renewed token, or a new login."""
+        self._in_use = (saved, self._in_use[1] + 1)
+        self._in_file = saved
 
 
 class _Handler(BaseHTTPRequestHandler):

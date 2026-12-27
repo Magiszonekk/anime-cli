@@ -6,6 +6,7 @@ import shlex
 import socket
 import stat
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -47,19 +48,32 @@ class Handler(BaseHTTPRequestHandler):
                 self.answer(200, {"data": [], "paging": {}})
             else:
                 self.answer(400, {"message": "Invalid client id", "error": "bad_request"})
-        elif self.headers["Authorization"] == f"Bearer access-{site.issued}":
+        elif self.headers["Authorization"] == f"Bearer access-{site.issued}" and not site.hates_all:
             self.answer(200, {"id": 1, "name": "tester"})
         else:
             self.answer(401, {"error": "invalid_token"})
 
+    def do_PATCH(self):
+        site = self.server
+        self.rfile.read(int(self.headers["Content-Length"]))
+        if self.headers["Authorization"] != f"Bearer access-{site.issued}":
+            self.answer(401, {"error": "invalid_token"})
+            return
+        site.changes.append(self.headers["Authorization"])
+        listed = {"status": "watching", "num_episodes_watched": 1}
+        self.answer(200, listed | {"updated_at": "2026-12-20T18:00:00+00:00"})
+
     def do_POST(self):
         site = self.server
-        site.asked_for_tokens.set()
-        site.gives_tokens.wait(5)
         form = dict(parse_qsl(self.rfile.read(int(self.headers["Content-Length"])).decode()))
         if form["grant_type"] == "refresh_token":
-            proof = {"refresh_token": f"refresh-{site.issued}"}
+            proof = {"refresh_token": f"refresh-{site.issued}"}  # as it is when asked
+            site.renewals.append(form["refresh_token"])
+            site.asked_to_renew.set()
+            site.renews.wait(10)
         else:
+            site.asked_for_tokens.set()
+            site.gives_tokens.wait(5)
             proof = {
                 "code": "the-code",
                 "code_verifier": site.question["code_challenge"],
@@ -104,6 +118,12 @@ class Site(ThreadingHTTPServer):
         self.asked_for_tokens = threading.Event()
         self.gives_tokens = threading.Event()  # cleared to make it slow
         self.gives_tokens.set()
+        self.renewals = []  # the refresh tokens of the requests for a renewal
+        self.asked_to_renew = threading.Event()
+        self.renews = threading.Event()  # cleared to make renewals slow
+        self.renews.set()
+        self.hates_all = False  # no access token is good enough
+        self.changes = []  # who has changed the list
 
 
 @pytest.fixture(autouse=True)
@@ -611,3 +631,452 @@ def test_text_browser_of_the_user_is_not_used(attempt, programs, tmp_path, monke
     assert attempt.open_browser() is True
     assert not used.exists()
     assert told.read_text() == login._GRAPHICAL_BROWSERS  # or xdg-open picks a text browser
+
+
+class WatchedLock:
+    """A lock that tells when a thread has to wait for it."""
+
+    def __init__(self):
+        self.lock, self.waited_for = threading.Lock(), threading.Event()
+
+    def __enter__(self):
+        if not self.lock.acquire(blocking=False):
+            self.waited_for.set()
+            self.lock.acquire()
+
+    def __exit__(self, *exc_info):
+        self.lock.release()
+
+
+@pytest.fixture
+def pool():
+    with ThreadPoolExecutor() as pool:
+        yield pool
+
+
+def watch_thread_lock(monkeypatch, name):
+    """Return an event that is set when a thread has to wait for this lock."""
+    lock = WatchedLock()
+    monkeypatch.setitem(login._THREAD_LOCKS, name, lock)
+    return lock.waited_for
+
+
+@pytest.fixture
+def waiting(monkeypatch):
+    """Set when a request waits for a renewal that another thread is making."""
+    return watch_thread_lock(monkeypatch, login._RENEWAL_LOCK)
+
+
+@pytest.mark.parametrize("token", [{"renew_in": -1}, {"access": "revoked"}])
+def test_requests_at_the_same_time_renew_once(site, pool, waiting, token):
+    site.issued = 1
+    save_token(**token)
+    site.renews.clear()
+    with open_account() as account:
+        first = pool.submit(account.user_name)
+        assert site.asked_to_renew.wait(2)
+        second = pool.submit(account.user_name)
+        assert waiting.wait(2)
+        site.renews.set()
+
+        assert (first.result(2), second.result(2)) == ("tester", "tester")
+    assert site.renewals == ["refresh-1"]
+
+
+def test_requests_that_waited_for_a_renewal_that_failed_do_not_try_again(site, pool, waiting):
+    site.issued = 1
+    site.broken = True
+    save_token(renew_in=-1)
+    site.renews.clear()
+    with open_account() as account:
+        first = pool.submit(account.user_name)
+        assert site.asked_to_renew.wait(2)
+        second = pool.submit(account.user_name)
+        assert waiting.wait(2)
+        site.renews.set()
+
+        assert (first.result(2), second.result(2)) == ("tester", "tester")  # the old token works
+        assert len(site.renewals) == 1
+        account.user_name()  # a later request tries again
+        assert len(site.renewals) == 2
+
+
+@pytest.mark.parametrize("token", [{"renew_in": -1}, {"access": "access-1"}])
+def test_token_renewed_by_somebody_else_is_used_instead(site, token):
+    save_token(**token)
+    with open_account() as account:
+        site.issued = 2
+        save_token(access="access-2", refresh="refresh-2")
+
+        assert account.user_name() == "tester"
+    assert site.renewals == []
+    assert saved_token()["access"] == "access-2"
+
+
+def test_second_login_object_waits_and_takes_the_renewed_token(site, pool, waiting):
+    """What reconnect() leaves behind, a request that is running with the old Login."""
+    site.issued = 1
+    save_token(renew_in=-1)
+    site.renews.clear()
+    with open_account() as old, open_account() as new:
+        first = pool.submit(old.user_name)
+        assert site.asked_to_renew.wait(2)
+        second = pool.submit(new.user_name)
+        assert waiting.wait(2)
+        site.renews.set()
+
+        assert (first.result(2), second.result(2)) == ("tester", "tester")
+    assert site.renewals == ["refresh-1"]
+
+
+SECOND_PROGRAM = """
+import fcntl, sys
+
+from anime_cli import login, mal
+
+mal.API, login.TOKEN_URL = sys.argv[1], sys.argv[2]
+flock = fcntl.flock
+
+
+def watched(file, operation):
+    try:
+        flock(file, operation | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("waiting", flush=True)
+        flock(file, operation)
+
+
+fcntl.flock = watched
+with login.open_account() as account:
+    print(account.user_name())
+"""
+
+
+def test_second_program_waits_and_takes_the_renewed_token(site, pool):
+    site.issued = 1
+    save_token(renew_in=-1)
+    site.renews.clear()
+    with open_account() as account:
+        first = pool.submit(account.user_name)
+        assert site.asked_to_renew.wait(2)
+        command = [sys.executable, "-c", SECOND_PROGRAM, mal.API, login.TOKEN_URL]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as second:
+            rescue = threading.Timer(20, second.kill)  # or a program that hangs hangs the test
+            rescue.start()
+            said = second.stdout.readline()
+            site.renews.set()
+            said += second.stdout.read()
+            rescue.cancel()
+
+        assert (said, first.result(2)) == ("waiting\ntester\n", "tester")
+    assert site.renewals == ["refresh-1"]
+
+
+@pytest.mark.parametrize("token", [{"renew_in": -1}, {"access": "revoked"}])
+def test_nothing_is_renewed_after_a_logout(site, token):
+    site.issued = 1
+    save_token(**token)
+    with open_account() as account:
+        log_out()
+
+        with pytest.raises(LoginRequired):
+            account.user_name()
+    assert site.renewals == []
+    assert not is_logged_in()
+
+
+def test_logout_during_a_renewal_is_not_undone(site, pool):
+    site.issued = 1
+    save_token(renew_in=-1)
+    site.renews.clear()
+    with open_account() as account:
+        request = pool.submit(account.user_name)
+        assert site.asked_to_renew.wait(2)
+
+        pool.submit(log_out).result(2)  # does not wait for the renewal
+        site.renews.set()
+
+        with pytest.raises(LoginRequired):
+            request.result(2)
+        with pytest.raises(LoginRequired):
+            account.user_name()
+    assert not is_logged_in()
+
+
+LOGGING_OUT_PROGRAM = """
+import fcntl
+
+from anime_cli import login
+
+flock = fcntl.flock
+
+
+def watched(file, operation):
+    try:
+        flock(file, operation | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("waiting", flush=True)
+        flock(file, operation)
+
+
+fcntl.flock = watched
+login.log_out()
+"""
+
+
+def hold_saving(monkeypatch, access):
+    """Stop just before the token with this access token is written. Returns two events: one
+    tells that it got there, the other lets it go on."""
+    write = login.write_private
+    writing, go_on = threading.Event(), threading.Event()
+
+    def slow_write(path, text):
+        if access in text:
+            writing.set()
+            assert go_on.wait(10)
+        write(path, text)
+
+    monkeypatch.setattr(login, "write_private", slow_write)
+    return writing, go_on
+
+
+@pytest.mark.parametrize("meanwhile", ["logout", "another login"])
+def test_nothing_gets_between_looking_and_saving(site, pool, monkeypatch, meanwhile):
+    """The renewed token is about to be written when the user does something."""
+    writing, go_on = hold_saving(monkeypatch, "access-2")
+    blocked = watch_thread_lock(monkeypatch, login._FILE_LOCK)
+    site.issued = 1
+    save_token(renew_in=-1)
+    newer = login._Token("newer", "newer", time.time() + 3600)
+    with open_account() as account:
+        request = pool.submit(account.user_name)
+        assert writing.wait(2)
+        doing = pool.submit(log_out if meanwhile == "logout" else newer.save)
+        doing.add_done_callback(lambda _: blocked.set())  # it did not wait at all
+        assert blocked.wait(2)
+        go_on.set()
+        doing.result(2)
+        request.result(2)
+
+    if meanwhile == "logout":
+        assert not is_logged_in()
+    else:
+        assert saved_token()["access"] == "newer"
+
+
+def test_logout_by_another_program_is_not_undone(site, pool, monkeypatch):
+    writing, go_on = hold_saving(monkeypatch, "access-2")
+    site.issued = 1
+    save_token(renew_in=-1)
+    with open_account() as account:
+        request = pool.submit(account.user_name)
+        assert writing.wait(2)
+        command = [sys.executable, "-c", LOGGING_OUT_PROGRAM]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as other:
+            rescue = threading.Timer(20, other.kill)
+            rescue.start()
+            said = other.stdout.readline()  # ends without a line if it did not have to wait
+            go_on.set()
+            rescue.cancel()
+        request.result(2)
+
+    assert (said, other.returncode) == ("waiting\n", 0)
+    assert not is_logged_in()
+
+
+def test_login_saved_during_a_renewal_is_kept(site, pool, attempt):
+    site.issued = 1
+    save_token(renew_in=-1)
+    site.renews.clear()
+    with open_account() as account:
+        request = pool.submit(account.user_name)
+        assert site.asked_to_renew.wait(2)
+
+        attempt.paste(redirect(site, attempt))
+        assert pool.submit(attempt.wait).result(2)  # saving it does not wait for the renewal
+        new = saved_token()
+        site.renews.set()
+
+        assert request.result(2) == "tester"
+    assert saved_token() == new
+
+
+def test_login_saved_while_a_renewal_is_refused_is_used(site, pool):
+    """A new login revokes the old token, so the renewal that is under way fails."""
+    site.issued = 1
+    save_token(access="old", refresh="old", renew_in=-1)
+    site.renews.clear()
+    with open_account() as account:
+        request = pool.submit(account.user_name)
+        assert site.asked_to_renew.wait(2)
+        save_token()  # the new one
+        site.renews.set()
+
+        assert request.result(2) == "tester"
+    assert site.renewals == ["old"]
+
+
+def test_saved_token_that_is_refused_too_is_renewed(site):
+    site.issued = 1
+    save_token(access="revoked")
+    with open_account() as account:
+        save_token(access="also-revoked")
+
+        assert account.user_name() == "tester"
+    assert site.renewals == ["refresh-1"]
+
+
+def test_token_replaced_while_the_refused_request_was_under_way_is_used(site):
+    site.issued = 1
+    site.broken = True
+    save_token(access="revoked", renew_in=-1)  # it cannot be renewed before it is sent
+    with open_account() as account:
+        auth = account._client.auth
+
+        def another_request_renews_it(response):
+            if response.status_code == 401:
+                site.broken = False
+                assert auth._renew(auth._token) is None
+
+        account._client.event_hooks = {"response": [another_request_renews_it]}
+
+        assert account.user_name() == "tester"
+    assert len(site.renewals) == 2  # the one that failed and the other request's
+
+
+def test_nothing_is_renewed_for_a_request_that_is_not_sent_again(site):
+    site.issued = 1
+    save_token(access="revoked")
+    with open_account() as account:
+        save_token(access="also-revoked")
+
+        def and_replaced_again(response):
+            if response.request.headers["Authorization"] == "Bearer also-revoked":
+                save_token(access="revoked-too")
+
+        account._client.event_hooks = {"response": [and_replaced_again]}
+
+        with pytest.raises(LoginRequired):
+            account.user_name()
+    assert site.renewals == []
+
+
+def test_token_replaced_right_after_this_request_renewed_it_is_used(site):
+    site.issued = 1
+    save_token(renew_in=-1)
+    with open_account() as account:
+
+        def somebody_else_renews_it(request):
+            account._client.event_hooks = {}  # only the first time it is sent
+            site.issued = 3
+            save_token(access="access-3", refresh="refresh-3")
+
+        account._client.event_hooks = {"request": [somebody_else_renews_it]}
+
+        assert account.user_name() == "tester"
+    assert site.renewals == ["refresh-1"]
+
+
+def test_renewal_that_is_still_running_is_waited_for(site, pool, waiting, monkeypatch):
+    """Somebody else renews the token that was just renewed for this request: it is revoked
+    before the new one has been saved."""
+    monkeypatch.setattr(login, "RENEW_AFTER", -1)  # whatever is issued is due again at once
+    writing, go_on = hold_saving(monkeypatch, "access-3")
+    site.issued = 1
+    save_token(renew_in=-1)
+
+    def use_another_login():
+        with open_account() as other:
+            return other.user_name()
+
+    with open_account() as account:
+        others = []
+
+        def somebody_else_starts_renewing(request):
+            account._client.event_hooks = {}  # only the first time it is sent
+            others.append(pool.submit(use_another_login))
+            assert writing.wait(2)
+
+        account._client.event_hooks = {"request": [somebody_else_starts_renewing]}
+        request = pool.submit(account.user_name)
+        assert waiting.wait(2)
+        go_on.set()
+
+        assert (request.result(2), others[0].result(2)) == ("tester", "tester")
+    assert site.renewals == ["refresh-1", "refresh-2"]
+
+
+@pytest.mark.parametrize("noticed_by", ["the change itself", "another request"])
+def test_change_is_not_sent_as_a_newer_login_than_it_was_read_as(site, pool, attempt, noticed_by):
+    """Or what one account's list said would be written to another one's."""
+    site.issued = 1
+    save_token()
+    with open_account() as account:
+        account.user_name()  # read as the first login
+        attempt.paste(redirect(site, attempt))
+        assert attempt.wait()  # a new login, perhaps as somebody else
+        if noticed_by == "another request":
+            pool.submit(account.user_name).result(2)
+
+        with pytest.raises(MalError, match="login has changed"):
+            account.update(1, {"num_watched_episodes": 1})
+        assert site.changes == []
+
+        account.user_name()  # read again, a change that follows from this is fine
+        account.update(1, {"num_watched_episodes": 1})
+    assert site.changes == ["Bearer access-2"]
+
+
+def test_change_is_sent_after_a_renewal(site, monkeypatch):
+    monkeypatch.setattr(login, "RENEW_AFTER", -1)  # every request renews first
+    site.issued = 1
+    save_token(renew_in=-1)
+    with open_account() as account:
+        account.user_name()
+        account.update(1, {"num_watched_episodes": 1})
+
+    assert site.changes == ["Bearer access-3"]
+
+
+def test_requests_give_up_when_every_token_is_refused(site):
+    site.issued = 1
+    site.hates_all = True
+    save_token()
+
+    with open_account() as account, pytest.raises(LoginRequired):
+        account.user_name()
+    assert len(site.renewals) == 1
+
+
+@pytest.mark.parametrize("renew_in", [-1, 3600])
+def test_unreachable_renewal_is_an_outage_too(site, monkeypatch, renew_in):
+    with socket.create_server(("127.0.0.1", 0)) as unused:
+        port = unused.getsockname()[1]
+    monkeypatch.setattr(login, "TOKEN_URL", f"http://127.0.0.1:{port}/token")
+    site.issued = 1
+    save_token(renew_in=renew_in)
+    with open_account() as account:
+        assert account.user_name() == "tester"  # due or not, the token is still good
+        site.issued = 2  # now it is not
+        with pytest.raises(MalError, match="Could not reach") as caught:
+            account.user_name()
+    assert caught.type is MalError
+
+
+def test_renewed_token_that_cannot_be_saved_is_not_lost(site, monkeypatch):
+    def full_disk(path, text):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(login, "RENEW_AFTER", -1)  # whatever is issued is due again at once
+    site.issued = 1
+    save_token(renew_in=-1)
+    with open_account() as account:
+        with monkeypatch.context() as patch:
+            patch.setattr(login, "write_private", full_disk)
+            with pytest.raises(MalError, match=r"Could not update.*No space left"):
+                account.user_name()
+
+        # The file still holds the revoked one, which is no news from anybody else.
+        assert account.user_name() == "tester"
+    assert site.renewals == ["refresh-1", "refresh-2"]
+    assert saved_token()["access"] == "access-3"
