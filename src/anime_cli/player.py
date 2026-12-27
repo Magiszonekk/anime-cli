@@ -86,6 +86,13 @@ def play(
         raise PlayerError("mpv is not installed.")
     position = start
     reason = "there are no streams"
+    played = False
+
+    def picture() -> None:
+        nonlocal played
+        played = True
+        on_picture()
+
     with _Mpv(title, on_pause, stop) as mpv:
         try:
             # In this order, so that the length is usually known when the first position comes.
@@ -95,7 +102,7 @@ def play(
                 mpv.check_stop()
                 on_stream(stream)
                 try:
-                    return _play_stream(mpv, stream, position, on_progress, on_picture)
+                    return _play_stream(mpv, stream, position, on_progress, picture)
                 except _StreamFailed as failure:
                     position, reason = failure.position, failure.reason
             mpv.check_stop()  # the end can be asked for just as the last stream fails
@@ -104,6 +111,8 @@ def play(
         except _Closed:
             mpv.check_exit()
             return Ending.STOPPED
+    if played:
+        raise PlayerError("The stream broke off and no other one could take over.")
     raise PlayerError(f"None of the streams could be played, the last error was: {reason}.")
 
 

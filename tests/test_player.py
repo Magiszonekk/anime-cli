@@ -789,3 +789,9 @@ os.kill(os.getpid(), 11)
     headline, *lines = str(failure.value).splitlines()
     assert headline == "mpv stopped unexpectedly (status -11)."
     assert lines == [f"[ao/pipewire] trouble {number}" for number in range(4, 9)]
+
+
+@needs_mpv
+def test_says_that_the_stream_broke_off_after_something_has_played(stream, fast):
+    with pytest.raises(PlayerError, match="broke off and no other one could take over"):
+        play([stream("cut"), stream("dead")], "Test", start=80)
