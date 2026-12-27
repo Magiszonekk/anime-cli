@@ -491,3 +491,42 @@ def test_what_the_program_has_written_itself_is_no_decision(tracker, history, ac
         assert tracker.send()
 
     assert account.updates == [1, 2]
+
+
+def switch_accounts(monkeypatch):
+    """What login.account_since() says once somebody else has logged in."""
+    moment = time.time()
+    monkeypatch.setattr(tracker_module, "account_since", lambda: moment)
+
+
+def test_what_the_account_before_has_not_got_is_not_sent_to_this_one(
+    tracker, history, account, messages, monkeypatch
+):
+    history.record(FRIEREN, 5, LENGTH, LENGTH)
+    switch_accounts(monkeypatch)
+
+    assert tracker.send()
+    assert account.requests == 0
+    assert messages == []
+    assert history.unsent() == []  # it is not offered again
+
+
+def test_an_episode_finished_after_the_switch_is_sent_although_a_higher_one_waits(
+    tracker, history, account, monkeypatch
+):
+    history.record(FRIEREN, 7, LENGTH, LENGTH)
+    history.record(BLEACH, 2, LENGTH, LENGTH)
+    switch_accounts(monkeypatch)
+    history.record(FRIEREN, 3, LENGTH, LENGTH)
+
+    assert tracker.send()
+    assert account.updates == [3]
+    assert history.unsent() == []
+
+
+def test_without_another_account_an_episode_started_again_is_still_sent(tracker, history, account):
+    history.record(FRIEREN, 5, LENGTH, LENGTH)
+    history.record(FRIEREN, 5, 600, LENGTH)
+
+    assert tracker.send()
+    assert account.updates == [5]

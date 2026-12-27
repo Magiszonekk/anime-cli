@@ -5,6 +5,7 @@ from collections.abc import Callable
 from threading import Lock
 
 from anime_cli.history import History, Progress
+from anime_cli.login import account_since
 from anime_cli.mal import (
     InvalidClientId,
     ListState,
@@ -138,17 +139,18 @@ class Tracker:
             login = self._login
             if login.account is None or login.expired:
                 return False
-            for anime, episode in self._history.unsent():
+            for anime, unsent in self._history.unsent():
                 if anime.mal_id is None:
                     continue
+                if (last := self._last_finished(anime, unsent)) is None:
+                    self._history.mark_sent(anime, unsent)  # it was for another account
+                    continue
                 title = printable(anime.title)
-                viewing = self._history.progress(anime).get(episode)
-                watched_at = viewing.updated_at if viewing else 0.0
                 try:
-                    self._send(login, anime.mal_id, title, episode, watched_at)
+                    self._send(login, anime.mal_id, title, last)
                 except Rejected as error:
                     # Repeating it would not help, but the next episode will be a new attempt.
-                    self._tell(login, f"{title}, episode {episode:g}: {self._describe(error)}")
+                    self._tell(login, f"{title}, episode {last.episode:g}: {self._describe(error)}")
                 except MalError as error:
                     reason = self._describe(error)
                     self._fail(
@@ -157,19 +159,27 @@ class Tracker:
                     return False
                 if login is not self._login:
                     return False  # logged out or in meanwhile, the rest waits for the next send
-                self._history.mark_sent(anime, episode)
+                self._history.mark_sent(anime, unsent)
             return True
 
-    def _send(
-        self, login: _Login, mal_id: int, title: str, episode: float, watched_at: float
-    ) -> None:
+    def _last_finished(self, anime: Anime, unsent: float) -> Progress | None:
+        """Return the highest episode to send, of those finished with the account of today."""
+        since = account_since()  # what was watched before is not meant for this list
+        finished = [
+            viewing
+            for number, viewing in self._history.progress(anime).items()
+            if number <= unsent and viewing.watched and viewing.updated_at >= since
+        ]
+        return finished[-1] if finished else None
+
+    def _send(self, login: _Login, mal_id: int, title: str, viewing: Progress) -> None:
         """Put an episode on the list, unless the account is switched before that."""
         status, total = login.account.progress(mal_id)
         login.failure = None
         own = status is not None and status.updated_at == login.written.get(mal_id)
-        if not own and _set_aside(status, watched_at):
+        if not own and _set_aside(status, viewing.updated_at):
             return  # what the user has decided there since then stands
-        changes = changes_for(status, total, episode)
+        changes = changes_for(status, total, viewing.episode)
         if not changes or login is not self._login:
             return
         status = login.account.update(mal_id, changes)
