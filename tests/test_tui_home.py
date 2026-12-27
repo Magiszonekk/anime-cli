@@ -498,8 +498,24 @@ async def test_a_show_that_cannot_be_checked_again_keeps_its_row(world):
         assert ["The Apothecary Diaries", "episodes 2 to 3"] in rows(app)
 
 
+async def test_an_old_failure_of_new_does_not_outlast_the_account(world):
+    airing(world)
+    async with running(world) as (pilot, app):
+        world.mal.error = MalError("Could not reach MyAnimeList: timed out.")
+        await pilot.press("2")
+        await shows(pilot, "r tries again.")
+        world.mal.error = None
+        world.mal.logged_in = False
+        app.account_changed()
+        await shows(pilot, "Press a to log in.")
+
+        world.mal.logged_in = True
+        app.account_changed()
+        await shows(pilot, "episodes 2.5 to 3")
+
+
 async def test_a_season_is_asked_for_only_where_the_user_stops(world, monkeypatch):
-    monkeypatch.setattr(home_panes, "SEASON_DELAY", 1.0)  # no machine presses keys that slowly
+    monkeypatch.setattr(home_panes, "SEASON_DELAY", 2.0)  # not even a busy machine is this slow
     seasons(world)
     async with running(world) as (pilot, app):
         await pilot.press("3")

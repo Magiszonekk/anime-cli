@@ -182,8 +182,11 @@ class NewPane(Pane):
         backend = self.app.backend
         if self._found is not None and backend.user_name != self._user:
             self._forget()  # logged out, or in to another account
-        elif isinstance(self._error, _ACCESS_ERRORS) and backend.access is Access.ACCOUNT:
-            self._error = None  # there is another login now
+        elif backend.access is Access.ACCOUNT:
+            if isinstance(self._error, _ACCESS_ERRORS):
+                self._error = None  # there is another login now
+        elif not isinstance(self._error, InvalidClientId):
+            self._error = None  # without an account there is nothing to try again
         self.update()
 
     def _forget(self) -> None:
