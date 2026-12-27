@@ -4,8 +4,8 @@ Oglądanie anime z terminala: wyszukiwanie, odtwarzanie w mpv, powrót do przerw
 odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI korzystają
 z tego samego rdzenia.
 
-Stan: decyzje D1–D5 zatwierdzone 2026-12-26. Etapy 1 i 2 gotowe, logowanie czeka na próbę na
-koncie właściciela. Trwa etap 3.
+Stan: decyzje D1–D5 zatwierdzone 2026-12-26. Etapy 1–3 gotowe, wersja 0.3.0. Na właściciela czekają
+ocena układu i klawiszy TUI oraz pierwsze logowanie na prawdziwe konto MAL.
 
 ## Decyzje
 
@@ -82,15 +82,23 @@ Historia leży lokalnie w SQLite.
 - Licznik w MAL nigdy sam się nie cofa, także przy ponownym oglądaniu. Ponownego oglądania nie
   włączamy sami, a gdy użytkownik włączy je w MAL, przesuwamy tylko licznik.
 - Działa to też w drugą stronę: gdy lista w MAL jest dalej i zmieniła się później niż historia,
-  `anime continue` idzie od niej.
-- Kłopoty z MAL nie przerywają oglądania, program tylko o nich mówi.
-- Gdy w trakcie wysyłania logowanie zmieni się w drugim oknie programu, odcinek nie idzie na listę,
-  tylko czeka na następne wysyłanie. Inaczej licznik z jednego konta mógłby nadpisać drugie.
+  `anime continue` idzie od niej. Menu i odcinek, który się włącza, wynikają z tych samych danych.
+- Późniejsza decyzja na MAL zostaje. Zaległy odcinek nie zmienia tytułu, który użytkownik po
+  obejrzeniu porzucił, wstrzymał, przeniósł do planowanych albo zaczął oglądać od nowa. Tytuł usunięty
+  z listy albo z ręcznie obniżonym licznikiem nadal go dostaje.
+- Postęp jednego konta nie idzie na listę drugiego. Przy logowaniu zapisujemy nazwę konta i moment, w
+  którym ostatnio się zmieniła (`mal-account.json`). Starsze odcinki zostają tylko w historii. To, co
+  obejrzano przed pierwszym logowaniem, trafia na listę.
+- Kłopoty z MAL nie przerywają oglądania, program tylko o nich mówi. Przed odcinkiem czeka na MAL
+  najwyżej 4 s, a po błędzie przez minutę nie pyta drugi raz.
+- Program sprawdza zapisane logowanie przed każdym zapytaniem, więc zauważa wylogowanie i zmianę konta
+  w drugim terminalu. Tego, co przeczytał z jednego konta, nigdy nie zapisuje na drugim.
 - Logowanie: OAuth 2.0 z PKCE (MAL obsługuje tylko metodę `plain`), powrót na
   `http://localhost:8765/callback`. Gdy przeglądarka jest na innym komputerze, adres powrotu
   można wkleić w terminalu.
 - Tokeny leżą w katalogu danych użytkownika z prawami 600, nigdy w repo. Odświeżamy je raz na
-  dobę używania, więc logowanie wygasa dopiero po miesiącu przerwy.
+  dobę używania, więc logowanie wygasa dopiero po miesiącu przerwy. Na odpowiedź, która jest już w
+  drodze, wyjście z programu czeka do 5 s, bo stary token może już nie działać.
 - `anime new` sprawdza w źródle wideo serie ze statusem „watching”, które są emitowane albo
   skończyły się w ostatnich 30 dniach. MAL nie podaje, ile odcinków już wyszło.
 
@@ -158,6 +166,35 @@ Sprawdzone na czystym Archu, po instalacji według README:
 Niesprawdzone: logowanie prawdziwym kontem i zapis na prawdziwej liście. Do tego potrzebne jest
 konto właściciela.
 
+### Etap 3 (2026-12-28)
+
+Przed wydaniem kod przeszedł niezależny przegląd, a program próbę z samym README w ręku. Znalezione
+błędy są poprawione i mają testy.
+
+Sprawdzone w kontenerze z Archem (mpv 0.42), z prawdziwą stroną wideo, prawdziwymi sezonami i opisami
+z MAL i podstawionym kontem:
+
+- program startuje w 0,5 s, wyszukiwanie trwa 0,2 s, a obraz rusza po około 1,5 s,
+- naraz działa najwyżej jeden odtwarzacz, także przy szybkiej zmianie odcinków, a po wyjściu żaden,
+- skok za koniec odcinka, na pauzie i w trakcie grania, niczego nie zalicza,
+- zamknięte okno terminala zapisuje dokładną pozycję, także na pauzie,
+- bez połączenia z MAL widać lokalną historię i powód,
+- aktualizacja z 0.2.0 zachowuje historię, logowanie i odcinek, który czekał na wysłanie.
+
+Niesprawdzone: prawdziwe konto MAL, obraz i dźwięk na zwykłym pulpicie, systemy inne niż Arch.
+
+Znane ograniczenia:
+
+- Kto był zalogowany w 0.2.0, temu pierwsza zmiana konta nie odetnie jeszcze postępu poprzedniego.
+  Zmiana nazwy konta w MAL liczy się jak inne konto.
+- To, co było później, obejrzenie czy zmiana na MAL, rozstrzyga zegar komputera. Gdy się spóźnia,
+  odcinek porzuconej albo wstrzymanej serii może nie pójść na listę.
+- `anime new` czeka na milczący MAL do 30 s, gdy akurat trzeba odnowić logowanie. Pełny dysk w trakcie
+  odnowienia kosztuje ponowne logowanie.
+- Gdy serwer wideo padnie, a mpv gra jeszcze z bufora, dokładny skok za koniec może zaliczyć odcinek.
+  Plik MP4 nie odmawia takiego skoku, więc odcinek się kończy i liczy.
+- Odcinek 1080p otwiera okno większe niż mniejszy ekran.
+
 ## Dziennik decyzji
 
 - 2026-12-26: zatwierdzone D1 (własny moduł źródła), D2 (Python + Textual), D3 (MIT, kod
@@ -167,3 +204,5 @@ konto właściciela.
   sezonowe z API MAL).
 - 2026-12-26: start etapu 3. Układ TUI w `tui.md` to propozycja, do oceny na działającej
   wersji.
+- 2026-12-27: po przeglądzie przyjęte, właściciel poinformowany: późniejsza decyzja na MAL zostaje, a
+  niewysłany postęp nie przechodzi na inne konto.

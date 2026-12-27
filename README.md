@@ -36,7 +36,7 @@ tested. The `anime-cli` package on PyPI is a different project.
 ## Usage
 
 `anime` opens the full-screen interface. Episodes play in a window of mpv, so you can go on
-browsing meanwhile.
+browsing meanwhile. That needs a graphical session, over plain ssh no window can open.
 
 | Key | What it does |
 | --- | --- |
@@ -44,13 +44,16 @@ browsing meanwhile.
 | `←`, `→` | another season or list |
 | `enter` | open a title, play an episode |
 | `p` | play the next episode of a title right away |
-| `/` | filter the list, `esc` ends it |
-| `d` | change between Japanese with subtitles and the English dub |
+| `/` | filter the list |
+| `r` | load again |
+| `d` | on the screen of a title: Japanese with subtitles, or the English dub |
+| `i` | also there: the description, when there is no room beside the episodes |
 | `x` | close the player |
 | `a` | your MyAnimeList account |
 | `ctrl+p` | choose the theme and the highest quality |
 | `?` | show all keys |
-| `q` | quit |
+| `esc` | go back, end a filter, leave the search |
+| `q` | quit, or `ctrl+q` while you are typing |
 
 It needs 80 columns. From 110 on, the description of a title stands beside the list.
 
@@ -99,10 +102,14 @@ That is enough for seasons and descriptions. To track what you watch, log in, in
 with `anime login`, and allow access in the browser. If the browser is on another computer, copy
 the address it ends up at and paste it into the terminal.
 
-From then on every finished episode raises the count on your list. The title moves to "watching",
-and to "completed" after its last episode. The count never goes down and nothing else is changed.
-While MyAnimeList cannot be reached, progress waits on your computer and is sent later. Episodes
-you mark there yourself count here too, `anime continue` goes on after them.
+Every finished episode then raises the count on your list, also the ones you finished here before
+your first login. The title moves to "watching", and to "completed" after its last episode. The
+count never goes down and nothing else is changed. Episodes you mark there yourself count here too,
+`anime continue` goes on after them.
+
+While MyAnimeList cannot be reached, progress waits on your computer and is sent later. A title that
+you have dropped, put on hold, planned or started to rewatch there in the meantime stays as you have
+set it. When you log in to another account, what the one before has not got yet is only kept here.
 
 The login is kept in `~/.local/share/anime-cli/mal-token.json`, which only you can read. It runs
 out when you do not use it for a month.

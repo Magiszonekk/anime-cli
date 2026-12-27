@@ -1,6 +1,6 @@
 # TUI: projekt
 
-Stan: propozycja z 2026-12-26, do oceny na działającej wersji.
+Stan: gotowe w 0.3.0 (2026-12-28). Układ i klawisze czekają na ocenę właściciela.
 
 `anime` bez komendy otwiera pełnoekranowy interfejs. Robi to samo co komendy i korzysta z tego
 samego rdzenia. Dochodzą: opis tytułu obok listy, przełączanie list jednym klawiszem i
@@ -35,10 +35,16 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 - Tytuł przed premierą ma na liście datę premiery. Też można go otworzyć, żeby przeczytać opis.
 - „Season” i „Lists” mają pod zakładkami drugi wiersz: sąsiednie sezony albo trzy listy. Zmienia
   się je strzałkami `←` i `→`.
-- „New” ładuje się przy pierwszym otwarciu. Obejrzany odcinek znika z niej sam.
+- „New” ładuje się przy pierwszym otwarciu. Obejrzany odcinek znika z niej sam, tak samo seria,
+  która na liście w MAL nie ma już statusu „watching”.
 - „Season” ma jedną krótką kolumnę o czasie: „airing”, dzień premiery („Jan 10”) albo rok serii,
   która trwa od wcześniejszego sezonu. Inaczej w 80 kolumnach zostawałaby połowa tytułu.
-- „Search” ma nad wynikami pole. `enter` szuka i przechodzi do wyników, `esc` wraca do pola.
+- „Season” pilnuje daty: gdy zaczyna się nowy sezon, to on jest obecnym. Sezon wybrany strzałkami
+  zostaje.
+- „Search” ma nad wynikami pole. `enter` szuka i przechodzi do wyników. `esc` na wynikach wraca do
+  pola, a w polu do poprzedniej zakładki.
+- Dopóki nie ma wyników, fokus ma pole. Inaczej to, co ktoś pisze, działałoby jak klawisze, a `q`
+  zamykałoby program.
 - Tytuł, który właśnie gra, ma na liście słowo „playing”.
 
 ```
@@ -65,7 +71,8 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 
 - Kursor stoi na odcinku, który włączyłoby `anime continue`.
 - Po obejrzeniu odcinka kursor przechodzi na następny, a `enter` go włącza.
-- `d` przełącza między japońskim dźwiękiem z napisami a angielskim dubbingiem.
+- `d` przełącza między japońskim dźwiękiem z napisami a angielskim dubbingiem. Kursor zostaje na
+  odcinku, także wtedy, gdy dubbing go nie ma i trzeba do niego wrócić.
 - W wąskim oknie opis nie mieści się obok odcinków. Wtedy `i` pokazuje go zamiast nich.
 - Tytuł bez odcinków, na przykład przed premierą, od razu pokazuje opis i datę premiery.
 
@@ -73,7 +80,13 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 
 - mpv ma swoje okno, a na dole każdego ekranu jest pasek z postępem.
 - Naraz gra jeden odcinek. Włączenie innego zamyka poprzedni i zapisuje jego pozycję.
-- `x` zamyka odtwarzacz. Wyjście z programu też go zamyka i zapisuje pozycję.
+- `x` zamyka odtwarzacz. Wyjście z programu też go zamyka i zapisuje pozycję, a zamknięte okno
+  terminala działa jak `q`.
+- `p` na tytule, który gra, niczego nie przerywa i nie zmienia dźwięku. Po 85% odcinka włącza
+  następny, a gdy go nie ma, mówi o tym i odcinek gra dalej.
+- Pozycja zapisuje się co 5 s, a w czasie pauzy od razu, także po skoku. Miejsce, do którego mpv
+  dopiero przewija, się nie liczy: strumień może odmówić, a mpv podaje wtedy przez chwilę koniec
+  odcinka.
 - Po obejrzanym odcinku lista z MAL ładuje się jeszcze raz, więc liczby na ekranach są aktualne.
 
 ## Konto MAL
@@ -83,7 +96,12 @@ zalogowaniu listy odświeżają się same.
 
 Adres logowania jest zawsze widoczny, a `ctrl+y` go kopiuje, bo przeglądarka może być na innym
 komputerze. Adres, na którym skończy, można wtedy wkleić w tym samym oknie. Zamknięcie okna
-przerywa logowanie.
+przerywa logowanie. Gdy port logowania zajmuje inny program, okno mówi o tym i zostaje wklejenie
+adresu.
+
+Konto można też zmienić komendą w drugim terminalu. Otwarty program sprawdza zapisane logowanie
+przed każdym zapytaniem, więc nic nie trafia już na poprzednie konto. Nową listę wczytuje `r` albo
+otwarcie okna konta.
 
 ## Klawisze
 
@@ -104,8 +122,8 @@ przerywa logowanie.
 | `ctrl+y` | w oknie konta: skopiuj adres logowania |
 | `?` | pokaż wszystkie klawisze |
 | `ctrl+p` | paleta: motyw i jakość |
-| `esc` | wróć |
-| `q` | wyjdź |
+| `esc` | wróć, zakończ filtr, wyjdź z wyszukiwarki |
+| `q`, w trakcie pisania `ctrl+q` | wyjdź |
 
 ## Zasady
 
@@ -116,6 +134,9 @@ przerywa logowanie.
   brakuje i który klawisz to załatwia.
 - Rdzeń mówi tylko, co jest nie tak. Co z tym zrobić, dopisuje interfejs: komendy podają komendę,
   a TUI klawisz (`backend.explain`).
+- W tekstach nie podajemy klawisza, gdy fokus ma pole, bo zostałby w nim wpisany.
+- Błędy zostają na ekranie 10 s, inne powiadomienia 5 s. Nie zasłaniają paska odtwarzania.
+- Gdy nie da się odczytać historii, widać to, co było ostatnio, i raz komunikat.
 - Teksty ze stron wyświetlamy dosłownie, nigdy jako znaczniki Textuala. „[Oshi no Ko]” to
   prawdziwy tytuł.
 - Stan tytułu i odcinka mówi słowo albo liczba, kolor tylko pomaga.
