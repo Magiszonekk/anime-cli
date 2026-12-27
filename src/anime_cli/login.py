@@ -416,13 +416,10 @@ class _Token:
     def save_renewed(self, replaced: Self) -> bool:
         """Save a renewed token, unless the file no longer holds ``replaced``.
 
-        Then somebody has logged in meanwhile, which wins, and the result is False.
+        Then somebody has logged in or out meanwhile, which wins, and the result is False.
         """
         with _locked(_FILE_LOCK):
-            saved = self.read()  # nothing is saved over what cannot be read
-            if saved is None:
-                raise _logged_out()  # while it was being renewed
-            if saved != replaced:
+            if self.read() != replaced:  # nor is anything saved over what cannot be read
                 return False
             # Before the file has it, or somebody could read it and see another login.
             _MARKS[self] = _mark(replaced)
@@ -587,8 +584,8 @@ class Login(httpx.Auth):
             if self._in_file != replaced:
                 return None  # a new login has been taken over meanwhile, it stays
             try:
-                if not token.save_renewed(replaced):  # raises LoginRequired after a logout
-                    return None  # somebody has logged in, the next look at the file finds it
+                if not token.save_renewed(replaced):
+                    return None  # logged in or out, the next look at the file finds it
                 self._in_file = token
             except OSError:
                 self._in_use = (token, self._in_use[1])  # the old one is revoked, keep this one

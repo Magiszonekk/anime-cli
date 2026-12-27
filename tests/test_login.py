@@ -933,10 +933,11 @@ def test_login_saved_during_a_renewal_is_kept(site, pool, attempt):
     assert site.asked[-1] == f"Bearer {new['access']}"  # it went on with the new login
 
 
-def test_login_saved_while_a_renewal_is_refused_is_used(site, pool):
+@pytest.mark.parametrize("renew_in", [-1, 3600])  # before a request, or after its refusal
+def test_login_saved_while_a_renewal_is_refused_is_used(site, pool, renew_in):
     """A new login revokes the old token, so the renewal that is under way fails."""
     site.issued = 1
-    save_token(access="old", refresh="old", renew_in=-1)
+    save_token(access="old", refresh="old", renew_in=renew_in)
     site.renews.clear()
     with open_account() as account:
         request = pool.submit(account.user_name)
@@ -979,11 +980,12 @@ def test_token_replaced_while_the_refused_request_was_under_way_is_used(site):
 def test_nothing_is_renewed_for_a_request_that_is_not_sent_again(site):
     site.issued = 1
     save_token(access="revoked")
-    replacements = iter(["also-revoked", "revoked-too", "revoked-as-well"])
+    replacements = iter(["also-revoked", "revoked-too"])
     with open_account() as account:
 
         def somebody_else_replaces_it(response):
-            save_token(access=next(replacements))
+            if access := next(replacements, None):
+                save_token(access=access)
 
         account._client.event_hooks = {"response": [somebody_else_replaces_it]}
 
@@ -1596,3 +1598,25 @@ def test_login_that_cannot_be_saved_changes_nothing(site, monkeypatch, failing):
 
     assert (token_path().read_text(), account_path().read_text()) == before
     assert sorted(path.name for path in token_path().parent.iterdir()) == files
+
+
+def test_login_taken_over_during_a_renewal_stays(site, pool, unreadable):
+    """Also when the renewed token then cannot be saved."""
+    site.issued = 1
+    site.others = {"Bearer somebody-else"}
+    save_token(renew_in=-1)
+    site.renews.clear()
+    with open_account() as account:
+        renewing = pool.submit(account.user_name)
+        assert site.asked_to_renew.wait(2)
+        save_token(access="somebody-else", refresh="theirs")
+        account.user_name()  # takes the new login over while the renewal is still running
+        unreadable.set()
+        site.renews.set()
+        with suppress(MalError):
+            renewing.result(2)
+        unreadable.clear()
+        site.asked.clear()
+
+        account.user_name()
+    assert site.asked == ["Bearer somebody-else"]
