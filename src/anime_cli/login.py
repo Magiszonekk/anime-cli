@@ -46,6 +46,8 @@ _ACCOUNT_FILE = "mal-account.json"
 _THREAD_LOCKS = {_FILE_LOCK: threading.Lock(), _RENEWAL_LOCK: threading.Lock()}
 _EXIT_WAIT = 5.0  # seconds that the end of the program waits for a renewal at most
 _END_SIGNALS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+# The tokens that this program has renewed to, with the mark that their login had before.
+_MARKS: dict["_Token", str] = {}
 _BROWSER_TIMEOUT = 1.0  # seconds, open_browser() does not wait longer than this
 _TEXT_BROWSERS = ("elinks", "links", "links2", "lynx", "w3m", "www-browser")
 # What xdg-open tries when BROWSER is not set, without the text browsers at the end of its list.
@@ -82,11 +84,16 @@ def is_logged_in() -> bool:
 def saved_login() -> str | None:
     """Return a mark of the saved login, None when there is none.
 
-    Another program can log in or out at any time, and then the mark is another one. It also
-    changes when the login is renewed.
+    Another program can log in or out at any time, and then the mark is another one. It stays
+    the same when this program renews the login, and may change when another one does.
     """
     token = _Token.saved()
-    return None if token is None else hashlib.sha256(token.refresh.encode()).hexdigest()
+    return None if token is None else _mark(token)
+
+
+def _mark(token: "_Token") -> str:
+    """What saved_login() says about a token."""
+    return _MARKS.get(token) or hashlib.sha256(token.refresh.encode()).hexdigest()
 
 
 def account_since() -> float:
@@ -400,6 +407,8 @@ class _Token:
                 raise _logged_out()  # while it was being renewed
             if saved != replaced:
                 return False
+            # Before the file has it, or somebody could read it and see another login.
+            _MARKS[self] = _mark(replaced)
             self._write()
             return True
 

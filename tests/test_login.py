@@ -1412,6 +1412,40 @@ def test_login_that_cannot_be_saved_is_said(site, attempt, monkeypatch):
         attempt.wait()
 
 
+def test_login_keeps_its_mark_when_this_program_renews_it(site, monkeypatch):
+    monkeypatch.setattr(login, "RENEW_AFTER", -1)  # every request renews first
+    site.issued = 1
+    save_token(renew_in=-1)
+    first = saved_login()
+    write = login.write_private
+    seen = []
+
+    def write_and_look(path, text):
+        write(path, text)
+        seen.append(saved_login())  # another thread can ask at once
+
+    monkeypatch.setattr(login, "write_private", write_and_look)
+    with open_account() as account:
+        account.user_name()
+        account.user_name()
+
+    assert site.renewals == ["refresh-1", "refresh-2"]
+    assert seen == [first, first]
+    assert saved_login() == first
+    save_token(access="other", refresh="renewed elsewhere, or somebody else")
+    assert saved_login() not in (first, None)
+
+
+def test_another_login_has_another_mark(site):
+    log_in_as(site, "tester")
+    first = saved_login()
+    log_out()
+    assert saved_login() is None
+    log_in_as(site, "tester")
+
+    assert saved_login() not in (first, None)
+
+
 @pytest.fixture
 def unreadable(monkeypatch):
     """While this is set the token file cannot be opened, as after a run with sudo."""
