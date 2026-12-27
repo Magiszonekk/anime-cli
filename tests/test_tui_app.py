@@ -25,7 +25,7 @@ from anime_cli.models import Audio, Episode
 from anime_cli.tui import app as tui
 from anime_cli.tui import background
 from anime_cli.tui.home import HomeScreen
-from anime_cli.tui.playback import Ended, Playing
+from anime_cli.tui.playback import Ended, PlaybackBar, Playing
 from anime_cli.tui.settings import Settings
 
 WAIT = 20.0  # seconds, far more than anything here needs
@@ -34,6 +34,7 @@ MODES = dict(tui.AnimeApp.MODES)  # as they are without the stand-ins
 
 class Home(Screen):
     def compose(self):
+        yield PlaybackBar()
         yield Footer()
 
 
@@ -44,6 +45,7 @@ class Title(Screen):
         self.audio = audio
 
     def compose(self):
+        yield PlaybackBar()
         yield Footer()
 
 
