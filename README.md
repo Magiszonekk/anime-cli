@@ -1,16 +1,21 @@
 # anime-cli
 
 Watch anime from the terminal, pick up exactly where you stopped and keep your MyAnimeList up to
-date.
+date. There is a full-screen interface, and plain commands next to it.
 
-```console
-$ anime search frieren
-Frieren: Beyond Journey’s End, episode 1
-  from bee Vidstream-1, 1080p
-Stopped at 10:04. To go on: anime continue
+```
+ Unfinished   New   Season   Lists   Search                              tester
+─━━━━━━━━━━─────────────────────────────────────────────────────────────────────
+ ▌ Frieren: Beyond Journey’s End                            1 of 28   playing
+   One Piece                                                   1178   watched
+   Steel Ball Run: JoJo's Bizarre Adventure                       1   watched
+   The Apothecary Diaries Season 3                          8 of 12   watched
+
+ ▶ Frieren: Beyond Journey’s End, episode 2   0:06 / 26:00   ──────────────────
+enter Open / Filter p Play r Refresh x Stop a Account ? Keys
 ```
 
-Early development. The commands below work, a full-screen TUI is next.
+Early development.
 
 ## Install
 
@@ -29,6 +34,27 @@ Elsewhere you need Python 3.12 or newer, [mpv](https://mpv.io),
 tested. The `anime-cli` package on PyPI is a different project.
 
 ## Usage
+
+`anime` opens the full-screen interface. Episodes play in a window of mpv, so you can go on
+browsing meanwhile.
+
+| Key | What it does |
+| --- | --- |
+| `1` to `5`, `tab` | change the tab: Unfinished, New, Season, Lists, Search |
+| `←`, `→` | another season or list |
+| `enter` | open a title, play an episode |
+| `p` | play the next episode of a title right away |
+| `/` | filter the list, `esc` ends it |
+| `d` | change between Japanese with subtitles and the English dub |
+| `x` | close the player |
+| `a` | your MyAnimeList account |
+| `ctrl+p` | choose the theme and the highest quality |
+| `?` | show all keys |
+| `q` | quit |
+
+It needs 80 columns. From 110 on, the description of a title stands beside the list.
+
+The commands do one thing each:
 
 | Command | What it does |
 | --- | --- |
@@ -67,11 +93,11 @@ because the rules of MyAnimeList do not allow sharing one:
 
 1. Create an application at <https://myanimelist.net/apiconfig>.
 2. Set App Type to `other` and App Redirect URL to `http://localhost:8765/callback`.
-3. Paste its Client ID when anime-cli asks for it.
+3. Paste its Client ID into the window that opens with `a`, or when a command asks for it.
 
-That is enough for `anime season`. To track what you watch, run `anime login` and allow access in
-the browser. If the browser is on another computer, copy the address it ends up at and paste it
-into the terminal.
+That is enough for seasons and descriptions. To track what you watch, log in, in the same window or
+with `anime login`, and allow access in the browser. If the browser is on another computer, copy
+the address it ends up at and paste it into the terminal.
 
 From then on every finished episode raises the count on your list. The title moves to "watching",
 and to "completed" after its last episode. The count never goes down and nothing else is changed.
@@ -88,11 +114,10 @@ When the site changes, playback can break until the module for it is updated.
 
 ## Planned
 
-- A full-screen TUI next to the plain commands
 - Skipping openings, downloads, recommendations
 - An AUR package
 
-Design notes (in Polish): [docs/koncept.md](docs/koncept.md)
+Design notes (in Polish): [docs/koncept.md](docs/koncept.md) and [docs/tui.md](docs/tui.md)
 
 ## Development
 
