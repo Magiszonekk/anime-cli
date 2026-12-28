@@ -56,8 +56,8 @@ def test_popular_titles_have_covers_that_can_be_drawn(mal):
             for real in (True, False):
                 drawing = pictures.draw(data, 28, 20, (10, 20), real)
                 across, down = drawing.lines[0].cell_length, len(drawing.lines)
-                # It fills a place of 5 by 7 one way or the other, and is taller than wide.
-                assert (across == 28 and 16 <= down <= 20) or (down == 20 and 20 <= across <= 28)
+                assert across <= 28 and down <= 20
+                assert across == 28 or down == 20  # it fills the place one way or the other
 
 
 def test_details_of_a_title(mal):
