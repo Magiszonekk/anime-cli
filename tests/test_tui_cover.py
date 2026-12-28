@@ -407,3 +407,98 @@ async def test_a_reloaded_list_leaves_the_picture_where_it_is(world, monkeypatch
         await pilot.pause()
         assert all(entry == ("paint", {number}) for entry in terminal.log[before:])
         assert world.covers.asked == [COVER]
+
+
+async def test_a_real_picture_is_sent_before_its_lines_and_forgotten_after_them(world, monkeypatch):
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: terminal.painted, "the lines")
+        [first] = terminal.painted
+        assert terminal.log.index(("send", first)) < terminal.log.index(("paint", {first}))
+        assert terminal.held == {first}
+
+        about.show(SECOND)
+        await until(pilot, lambda: ("forget", first) in terminal.log, "the removal")
+        await until(pilot, lambda: terminal.painted, "the next lines")
+        [second] = terminal.painted
+        assert terminal.held == {second} and second != first
+
+        about.show(None)
+        await until(pilot, lambda: not terminal.held, "the last removal")
+
+
+async def test_the_picture_of_a_closed_screen_is_forgotten(world, monkeypatch):
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: terminal.painted, "the lines")
+        [number] = terminal.painted
+        app.pop_screen()
+        await until(pilot, lambda: ("forget", number) in terminal.log, "the removal")
+        assert not terminal.held
+
+
+@pytest.mark.parametrize("leaving", ["by a key", "by a signal"])
+async def test_the_terminal_forgets_the_pictures_when_the_program_ends(world, monkeypatch, leaving):
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        below = await open_about(pilot)
+        below.show(FIRST)
+        await until(pilot, lambda: terminal.painted, "the lines")
+        above = await open_about(pilot)
+        above.show(SECOND)
+        await until(pilot, lambda: len(terminal.held) == 2 and terminal.painted, "both pictures")
+
+        # Textual goes back to the other screen of the terminal before it removes anything.
+        monkeypatch.setattr(terminal, "display", lambda screen, renderable: None)
+        terminal.log.append(("paint", set()))  # as the terminal then shows none of them
+        if leaving == "by a key":
+            await pilot.press("q")
+        else:
+            app.leave()  # what the handler of the signal calls
+        await until(pilot, lambda: not terminal.held, "the removals")
+
+
+async def test_after_a_suspension_the_picture_is_sent_again_and_painted(world, monkeypatch):
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: terminal.painted, "the lines")
+        [number] = terminal.painted
+        before = len(terminal.log)
+
+        app.app_resume_signal.publish(app)  # as Textual does after ctrl+z and fg
+        await until(pilot, lambda: ("paint", {number}) in terminal.log[before:], "the lines")
+        assert terminal.log[before] == ("send", number)
+        assert terminal.pictures == [terminal.pictures[0]] * 2
+
+
+@pytest.mark.parametrize(
+    ("environ", "real"),
+    [
+        ({"TERM": "xterm-kitty", "COLORTERM": "truecolor"}, True),
+        ({"TERM": "xterm-ghostty", "COLORTERM": "truecolor"}, True),
+        ({"TERM": "xterm-kitty", "COLORTERM": ""}, False),  # 256 colours cannot say a number
+        ({"TERM": "xterm-kitty", "COLORTERM": "truecolor", "NO_COLOR": "1"}, False),
+        ({"TERM": "xterm-256color", "COLORTERM": "truecolor"}, False),
+    ],
+    ids=["kitty", "Ghostty", "256 colours", "no colour", "another terminal"],
+)
+async def test_real_pictures_only_where_they_can_be_shown(world, monkeypatch, environ, real):
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: terminal.painted if real else shown(app), "the cover")
+        assert bool(terminal.pictures) is real
