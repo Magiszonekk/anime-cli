@@ -28,7 +28,8 @@ from rich.style import Style
 from textual.strip import Strip
 
 _PLACEHOLDER = "\U0010eeee"
-# The marks for 0, 1, 2 and so on, as the protocol lists them. No picture here needs more.
+# The marks for 0, 1, 2 and so on, as the protocol lists them. A real picture is never wider or
+# higher than there are marks, a cover does not need more.
 _MARKS = (
     "\u0305\u030d\u030e\u0310\u0312\u033d\u033e\u033f\u0346\u034a\u034b\u034c\u0350\u0351\u0352\u0357"
     "\u035b\u0363\u0364\u0365\u0366\u0367\u0368\u0369\u036a\u036b\u036c\u036d\u036e\u036f\u0483\u0484"
@@ -89,6 +90,8 @@ def draw(data: bytes, columns: int, rows: int, cell: tuple[int, int], real: bool
         picture = source.convert("RGB")
     except Exception as error:  # decoders raise all kinds of them for data that they cannot read
         raise PictureError(str(error)) from error
+    if real:
+        columns, rows = min(columns, len(_MARKS)), min(rows, len(_MARKS))
     width, height = cell
     scale = min(columns * width / picture.width, rows * height / picture.height)
     across = max(1, min(columns, round(picture.width * scale / width)))

@@ -220,6 +220,14 @@ def test_a_picture_is_as_large_as_it_fits_and_keeps_its_proportions(size, cell, 
         assert sent(drawing.upload).size in (size, (across * cell[0], down * cell[1]))
 
 
+def test_a_place_with_more_characters_than_there_are_marks_is_not_filled():
+    drawing = pictures.draw(data_of(Image.new("RGB", (900, 400))), 100, 90, CELL, real=True)
+
+    keys = codes(drawing.upload)[0][0]
+    assert (int(keys["c"]), int(keys["r"])) == (drawing.lines[0].cell_length, len(drawing.lines))
+    assert (keys["c"], keys["r"]) == ("64", "14")
+
+
 def png_chunk(kind, content):
     checksum = struct.pack(">I", zlib.crc32(kind + content))
     return struct.pack(">I", len(content)) + kind + content + checksum
