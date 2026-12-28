@@ -1,12 +1,16 @@
 """The cover in the description of a title, over the real app and backend and stand-ins."""
 
+import threading
 from dataclasses import replace
 
 import pytest
 from fakes import FRIEREN, FRIEREN_2, on_mal
-from test_tui_about import LONG, SYNOPSIS, open_about
+from test_tui_about import LONG, SYNOPSIS, after_a_moment, open_about
+from textual.screen import Screen
+from textual.widgets._toast import Toast
 from tui_fakes import picture, until, wait_for
 
+from anime_cli.mal import MalError
 from anime_cli.tui import cover, pictures
 
 pytestmark = pytest.mark.anyio
@@ -15,6 +19,7 @@ COVER = "https://example.com/frieren.jpg"
 COVER_2 = "https://example.com/frieren-2.jpg"
 FIRST = on_mal(FRIEREN, cover=COVER)
 SECOND = on_mal(FRIEREN_2, cover=COVER_2)
+NO_PICTURE = on_mal(FRIEREN)  # MyAnimeList has none of it
 RED, BLUE = (255, 0, 0), (0, 0, 255)
 # In 80x24 the description has 78 columns, and the place for the cover half of its 24 rows.
 PLACE = " " + "▀" * 17  # behind the padding of the description
@@ -125,3 +130,162 @@ async def test_the_cover_scrolls_with_the_text(world):
         await pilot.pause()
         assert rows(app)[0] == f"{PLACE}  Studio: Madhouse"
         assert [line.count("▀") for line in rows(app)[:11]] == [17] * 9 + [0] * 2
+
+
+async def test_moving_through_a_list_loads_only_the_cover_it_stops_at(world, monkeypatch):
+    monkeypatch.setattr("anime_cli.tui.about._DELAY", 1.0)  # longer than the moves take under load
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        for title in (FIRST, SECOND, FIRST, SECOND):
+            about.show(title)
+            await pilot.pause()
+        await until(pilot, lambda: shown(app) == {BLUE}, "the cover")
+        assert world.covers.asked == [COVER_2]
+
+
+async def test_in_a_narrow_window_the_main_screen_loads_nothing(world):
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.press("3")  # the season, with the cursor on its first title
+        await wait_for(pilot, "Frieren Season 2")
+        await after_a_moment(pilot, world)
+        assert world.covers.asked == []
+
+        await pilot.resize_terminal(120, 30)
+        await until(pilot, lambda: shown(app) == {RED}, "the cover")
+        assert world.covers.asked == [COVER]
+
+
+async def test_nothing_is_loaded_while_another_screen_is_on_top(world):
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        await app.push_screen(Screen())
+        about.show(FIRST)
+        await after_a_moment(pilot, world)
+        assert world.covers.asked == []
+
+        await app.pop_screen()
+        await until(pilot, lambda: shown(app) == {RED}, "the cover")
+
+
+async def test_the_place_is_there_while_the_picture_is_on_its_way(world):
+    world.covers.responds.clear()
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await wait_for(pilot, SYNOPSIS)
+        await until(pilot, lambda: world.covers.asked, "the request")
+        before = rows(app)
+        assert before[0] == " " * 20 + "Frieren" and not shown(app)
+
+        world.covers.responds.set()
+        await until(pilot, lambda: shown(app) == {RED}, "the cover")
+        assert [line[20:] for line in rows(app)] == [line[20:] for line in before]  # no jump
+
+
+async def test_the_place_of_a_title_of_the_video_site_is_there_before_its_address(world):
+    world.mal.responds.clear()
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.show(FRIEREN)  # the address comes with the description
+        await until(pilot, lambda: rows(app)[0] == " " * 20 + "Frieren", "the place")
+        await wait_for(pilot, "Loading…")
+        assert world.covers.asked == []
+
+        world.mal.responds.set()
+        await until(pilot, lambda: shown(app) == {RED}, "the cover")
+        assert rows(app)[0] == f"{PLACE}  Frieren"
+        assert world.covers.asked == [COVER]
+
+
+@pytest.mark.parametrize(
+    ("title", "client_id", "error", "sentence"),
+    [
+        (NO_PICTURE, "id", None, SYNOPSIS),
+        (replace(FRIEREN, mal_id=None), "id", None, "no single entry"),
+        (FRIEREN, None, None, "need a valid MyAnimeList Client ID"),
+        (FRIEREN, "id", MalError("Could not reach it."), "Could not reach it."),
+    ],
+    ids=["no picture", "no MAL id", "no Client ID", "no description"],
+)
+async def test_there_is_no_place_when_there_will_be_no_cover(
+    world, title, client_id, error, sentence
+):
+    world.mal.titles = [NO_PICTURE]  # as the description of FRIEREN has it
+    world.client_id, world.mal.error = client_id, error
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.show(title)
+        await wait_for(pilot, sentence)
+        await until(pilot, lambda: rows(app)[0] == " Frieren", "the name, with nothing before it")
+        await pilot.pause(0.5)  # longer than a cover waits for its title to stay
+        assert rows(app)[0] == " Frieren"
+        assert world.covers.asked == []
+
+
+@pytest.mark.parametrize("data", [None, b"<html>Not found</html>"], ids=["no answer", "no image"])
+async def test_a_cover_that_cannot_be_loaded_or_drawn_leaves_no_trace(world, data):
+    if data is None:
+        del world.covers.pictures[COVER]  # which ends in a MalError
+    else:
+        world.covers.pictures[COVER] = data
+    app = world.start()
+    async with app.run_test(size=(80, 24), notifications=True) as pilot:
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await wait_for(pilot, SYNOPSIS)
+        await until(pilot, lambda: world.covers.asked, "the request")
+        await until(pilot, lambda: rows(app)[0] == " Frieren", "the place to go")
+        assert rows(app)[5] == f" {SYNOPSIS}"  # just as without a cover
+        assert not app.screen.query(Toast)
+        await after_a_moment(pilot, world)
+        assert world.covers.asked == [COVER]
+
+
+@pytest.mark.parametrize("again", ["shown again", "titles changed"])
+async def test_a_cover_that_could_not_be_loaded_is_tried_again(world, again):
+    del world.covers.pictures[COVER]
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await until(pilot, lambda: app._list_job is None)  # the news of the start is out
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: world.covers.asked and rows(app)[0] == " Frieren", "it to fail")
+
+        world.covers.pictures[COVER] = picture("red")
+        if again == "shown again":
+            about.show(FIRST)
+        else:
+            app.titles_changed.publish(None)
+        await until(pilot, lambda: shown(app) == {RED}, "the cover")
+
+
+async def test_a_failure_from_before_a_change_does_not_stay(world, monkeypatch):
+    load, changed, asked = world.covers.load, threading.Event(), []
+
+    def the_first_fails_late(address):
+        asked.append(address)
+        if len(asked) == 1:
+            assert changed.wait(10)
+            raise MalError("Could not load the cover.")
+        return load(address)
+
+    monkeypatch.setattr(world.covers, "load", the_first_fails_late)
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await until(pilot, lambda: app._list_job is None)  # the news of the start is out
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: asked, "the request")
+        news = []
+        app.titles_changed.subscribe(about, news.append)
+        app.account_changed()
+        await until(pilot, lambda: news and app._list_job is None, "the news")
+        await pilot.pause()  # all of it, so that nothing asks again after the failure
+        changed.set()
+        await until(pilot, lambda: shown(app) == {RED}, "the cover")
