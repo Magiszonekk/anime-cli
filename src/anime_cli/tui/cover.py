@@ -13,7 +13,7 @@ from weakref import WeakKeyDictionary
 
 from textual.geometry import Size
 from textual.message import Message
-from textual.messages import ExitApp, Update
+from textual.messages import Update
 from textual.strip import Strip
 from textual.widget import Widget
 
@@ -239,8 +239,9 @@ def _forget(app: "AnimeApp", *numbers: int) -> None:
         app._driver.write("".join(map(pictures.removal, sorted(gone))))
 
 
-def _on_app_message(app: "AnimeApp", message: Message) -> None:
-    # The terminal keeps the pictures of its two screens apart. Textual goes back to the other one
-    # before it removes any widget, so this is the last moment to remove what is still there.
-    if isinstance(message, ExitApp):
+def _on_app_message(app: "AnimeApp", _: Message) -> None:
+    # The terminal keeps the pictures of its two screens apart, and Textual goes back to the other
+    # one before it removes any widget. So they are removed as soon as the program is to end, after
+    # q, a signal or a crash: each of these sets the return code.
+    if app.return_code is not None:
         _forget(app, *_held.get(app, ()))

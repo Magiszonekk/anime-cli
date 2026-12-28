@@ -3,6 +3,7 @@
 import base64
 import re
 import threading
+from contextlib import nullcontext
 from dataclasses import replace
 from io import BytesIO
 
@@ -18,7 +19,7 @@ from textual.widgets._toast import Toast
 from tui_fakes import picture, screen_text, until, wait_for
 
 from anime_cli.mal import MalError
-from anime_cli.tui import cover, pictures
+from anime_cli.tui import background, cover, pictures
 
 pytestmark = pytest.mark.anyio
 
@@ -500,26 +501,35 @@ async def test_the_picture_of_a_closed_screen_is_forgotten(world, monkeypatch):
         assert not terminal.held
 
 
-@pytest.mark.parametrize("leaving", ["by a key", "by a signal"])
+@pytest.mark.parametrize(
+    "leaving", ["by a key", "by a signal", "by a crash", "by a crash in a thread"]
+)
 async def test_the_terminal_forgets_the_pictures_when_the_program_ends(world, monkeypatch, leaving):
     app = kitty(world, monkeypatch)
-    async with app.run_test(size=(80, 24)) as pilot:
-        terminal = Terminal(app, monkeypatch)
-        below = await open_about(pilot)
-        below.show(FIRST)
-        await until(pilot, lambda: terminal.painted, "the lines")
-        above = await open_about(pilot)
-        above.show(SECOND)
-        await until(pilot, lambda: len(terminal.held) == 2 and terminal.painted, "both pictures")
+    with pytest.raises(ZeroDivisionError) if "crash" in leaving else nullcontext():
+        async with app.run_test(size=(80, 24)) as pilot:
+            terminal = Terminal(app, monkeypatch)
+            below = await open_about(pilot)
+            below.show(FIRST)
+            await until(pilot, lambda: terminal.painted, "the lines")
+            above = await open_about(pilot)
+            above.show(SECOND)
+            await until(pilot, lambda: len(terminal.held) == 2 and terminal.painted, "both")
 
-        # Textual goes back to the other screen of the terminal before it removes any widget,
-        # and from there the pictures cannot be reached. So they go while their lines are there.
-        terminal.ending = True
-        if leaving == "by a key":
-            await pilot.press("q")
-        else:
-            app.leave()  # what the handler of the signal calls
-        await until(pilot, lambda: not terminal.held, "the removals")
+            # Textual goes back to the other screen of the terminal before it removes any widget,
+            # and from there the pictures cannot be reached. So they go while their lines are there.
+            terminal.ending = True
+            if leaving == "by a key":
+                await pilot.press("q")
+            elif leaving == "by a signal":
+                app.leave()  # what the handler of the signal calls
+            elif leaving == "by a crash":
+                above.call_later(lambda: 1 / 0)
+            else:
+                background.run(above, lambda: 1 / 0, print)
+            await until(pilot, lambda: not terminal.held, "the removals")
+    # Out here, because what fails in the block is lost when the crash is raised on the way out.
+    assert not terminal.held
 
 
 async def test_after_a_suspension_the_picture_is_sent_again_and_painted(world, monkeypatch):
@@ -679,17 +689,22 @@ async def test_what_lies_over_a_part_of_the_picture_leaves_every_character_whole
         assert {len(character) for character in characters} == {3}  # with its two marks
 
 
-async def test_quitting_does_not_wait_for_a_cover(world):
+async def test_quitting_does_not_wait_for_a_cover(world, monkeypatch):
+    load, loading = world.covers.load, []
+
+    def noted(address):
+        loading.append(threading.current_thread())
+        return load(address)
+
+    monkeypatch.setattr(world.covers, "load", noted)
     world.covers.responds.clear()
     app = world.start()
     async with app.run_test(size=(80, 24)) as pilot:
         about = await open_about(pilot)
-        others = set(threading.enumerate())
         about.show(FIRST)
-        await until(pilot, lambda: world.covers.asked, "the request")
-        [job] = [each for each in set(threading.enumerate()) - others if each.name == "anime-job"]
+        await until(pilot, lambda: loading, "the request")
         await pilot.press("q")
-    assert job.is_alive()  # the program has ended without it
+    assert loading[0].is_alive()  # the program has ended without it
 
 
 async def test_a_long_drag_of_the_edge_of_the_window_needs_one_drawing(world, monkeypatch):
