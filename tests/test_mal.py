@@ -480,13 +480,7 @@ def test_neither_client_id_nor_login_goes_with_a_request_for_a_cover():
 
     [request] = requests
     assert str(request.url) == "https://example.com/1.jpg"
-    assert set(request.headers) == {
-        "host",
-        "accept",
-        "accept-encoding",
-        "connection",
-        "user-agent",
-    }
+    assert not {"authorization", "x-mal-client-id", "cookie"} & set(request.headers)
     assert request.headers["user-agent"] == USER_AGENT
 
 

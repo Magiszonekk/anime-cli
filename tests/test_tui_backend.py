@@ -6,12 +6,14 @@ from dataclasses import replace
 from datetime import date
 from threading import Event, RLock, Thread
 
+import httpx
 import pytest
 
 from anime_cli import player
 from anime_cli.history import History, HistoryError
 from anime_cli.mal import (
     Airing,
+    Covers,
     Details,
     InvalidClientId,
     ListState,
@@ -1043,3 +1045,72 @@ def test_errors_that_the_account_window_can_mend_name_its_key(error, said):
 )
 def test_other_errors_get_the_advice_of_the_screen(error, said):
     assert explain(error, "Press r to try again.") == said
+
+
+COVER = "https://example.com/frieren.jpg"
+
+
+class CoverHost(httpx.BaseTransport):
+    """Stands in for the host of the covers."""
+
+    def __init__(self):
+        self.asked = []
+        self.gate = None  # holds back the next answer
+        self.closed = False
+
+    def handle_request(self, request):
+        self.asked.append(str(request.url))
+        if gate := self.gate:
+            self.gate = None
+            gate()
+        return httpx.Response(200, content=b"a picture")
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def host(monkeypatch):
+    host = CoverHost()
+    monkeypatch.setattr(backend_module, "Covers", lambda: Covers(host))
+    return host
+
+
+def test_a_cover_needs_no_client_id(saved, start, host):
+    saved.client_id = None
+    backend = start()
+
+    assert backend.cover(COVER) == b"a picture"
+    assert host.asked == [COVER]
+
+
+def test_close_closes_the_connection_of_the_covers(start, host):
+    backend = start()
+    backend.cover(COVER)
+
+    backend.close()
+
+    assert host.closed
+
+
+def test_close_leaves_a_running_download_alone(start, host):
+    host.gate = gate = Gate()
+    backend = start()
+    loading = in_thread(backend.cover, COVER)
+    assert gate.reached.wait(5)
+
+    in_thread(backend.close).result(2)  # quitting does not wait for the network
+    assert not host.closed
+    gate.opened.set()
+
+    assert loading.result(5) == b"a picture"
+
+
+def test_a_cover_that_is_asked_for_after_close_is_an_error(start, host):
+    """The panel's thread can come that late, and any other error would be taken for a bug."""
+    backend = start()
+    backend.close()
+
+    with pytest.raises(MalError, match="Could not load the cover"):
+        backend.cover(COVER)
+    assert host.asked == []

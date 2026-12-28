@@ -283,6 +283,10 @@ class Backend:
     def cover(self, address: str) -> bytes:
         """Return the picture that MalTitle.cover leads to. Blocks, unless it was shown lately."""
         with self._working():
+            # After telling close() that this is running: it has either seen that and leaves the
+            # connection open, or it has set the flag already.
+            if self._closed:
+                raise MalError("Could not load the cover: the program is ending.")
             return self._covers.load(address)
 
     def open(self, anime: Anime, audio: Audio, max_height: int | None = None) -> Session:
