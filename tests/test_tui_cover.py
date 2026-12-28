@@ -474,6 +474,19 @@ async def test_a_real_picture_is_sent_before_its_lines_and_forgotten_after_them(
         await until(pilot, lambda: not terminal.held, "the last removal")
 
 
+async def test_a_move_of_the_cursor_forgets_a_picture_only_after_its_lines(world, monkeypatch):
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(120, 30)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        await pilot.press("3")  # the season
+        await until(pilot, lambda: terminal.painted, "the lines")
+        for key in ("down", "up", "down"):
+            [before] = terminal.painted
+            await pilot.press(key)
+            await until(pilot, lambda old=before: terminal.painted - {old}, "the next picture")
+            await until(pilot, lambda: terminal.held == terminal.painted, "the old one to go")
+
+
 async def test_the_picture_of_a_closed_screen_is_forgotten(world, monkeypatch):
     app = kitty(world, monkeypatch)
     async with app.run_test(size=(80, 24)) as pilot:
