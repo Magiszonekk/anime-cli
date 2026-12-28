@@ -1,6 +1,6 @@
 # TUI: projekt
 
-Stan: gotowe w 0.3.0 (2026-12-28). Układ i klawisze czekają na ocenę właściciela.
+Stan: gotowe w 0.3.0 (2026-12-28), właściciel wypróbował układ i klawisze.
 
 `anime` bez komendy otwiera pełnoekranowy interfejs. Robi to samo co komendy i korzysta z tego
 samego rdzenia. Dochodzą: opis tytułu obok listy, przełączanie list jednym klawiszem i

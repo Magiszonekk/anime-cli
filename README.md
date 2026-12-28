@@ -122,7 +122,7 @@ When the site changes, playback can break until the module for it is updated.
 
 ## Planned
 
-- Skipping openings, downloads, recommendations
+- Covers, skipping openings, downloads, recommendations
 - An AUR package
 
 Design notes (in Polish): [docs/koncept.md](docs/koncept.md) and [docs/tui.md](docs/tui.md)

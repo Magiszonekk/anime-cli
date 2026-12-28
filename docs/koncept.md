@@ -4,8 +4,8 @@ Oglądanie anime z terminala: wyszukiwanie, odtwarzanie w mpv, powrót do przerw
 odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI korzystają
 z tego samego rdzenia.
 
-Stan: decyzje D1–D5 zatwierdzone 2026-12-26. Etapy 1–3 gotowe, wersja 0.3.0. Na właściciela czekają
-ocena układu i klawiszy TUI oraz pierwsze logowanie na prawdziwe konto MAL.
+Stan: decyzje D1–D5 zatwierdzone 2026-12-26. Etapy 1–3 gotowe, wersja 0.3.0. Zostało pierwsze
+logowanie na prawdziwe konto MAL.
 
 ## Decyzje
 
@@ -123,7 +123,7 @@ Historia leży lokalnie w SQLite.
    strumień sam ustępuje kolejnemu.
 2. **MAL i listy.**
 3. **TUI.** Projekt ekranów: [tui.md](tui.md).
-4. **Dodatki i paczka AUR.** Pomijanie openingów, pobieranie, rekomendacje.
+4. **Dodatki i paczka AUR.** Okładki, pomijanie openingów, pobieranie, rekomendacje.
 
 ## Stan implementacji
 
@@ -207,3 +207,6 @@ Znane ograniczenia:
   wersji.
 - 2026-12-27: po przeglądzie przyjęte, właściciel poinformowany: późniejsza decyzja na MAL zostaje, a
   niewysłany postęp nie przechodzi na inne konto.
+- 2026-12-28: właściciel wypróbował TUI i zgodził się na publikację 0.3.0. Po jego uwagach zakładki mają
+  numery, a `anime --help` zaczyna się od samego `anime`. Okładki wchodzą do następnej wersji, najpierw
+  dla kitty.
