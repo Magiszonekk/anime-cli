@@ -49,6 +49,13 @@ LISTS = {
     "dropped": ListState.DROPPED,
 }
 
+# The first keys to know, for the help. The interface itself shows all of them.
+KEYS = """\
+1 to 5, tab  change the tab
+enter        open a title, play an episode
+?            show all keys
+q            quit"""
+
 # Seconds that MyAnimeList gets for an answer when somebody is waiting to watch.
 QUICK_TIMEOUT = 4.0
 
@@ -123,12 +130,15 @@ def _is_terminal(stream: TextIO | None) -> bool:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="anime",
-        description="Watch anime from the terminal. "
-        "Without a command, anime opens the full-screen interface.",
+        usage="anime                open the full-screen interface\n"
+        "       anime <command> ...  do one thing and return to the shell",
+        description="Watch anime from the terminal.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,  # keeps the lines of KEYS
     )
     parser.add_argument("--version", action="version", version=f"anime-cli {__version__}")
     parser.set_defaults(run=None)
-    commands = parser.add_subparsers(title="commands", metavar="<command>")
+    # Without prog the help of every command would begin with the whole usage from above.
+    commands = parser.add_subparsers(title="commands", metavar="<command>", prog="anime")
 
     playback = argparse.ArgumentParser(add_help=False)
     playback.add_argument(
@@ -187,6 +197,8 @@ def _parser() -> argparse.ArgumentParser:
 
     sync = commands.add_parser("sync", help="send progress that MyAnimeList does not have yet")
     sync.set_defaults(run=_sync)
+
+    parser.add_argument_group("keys in the interface", KEYS)
     return parser
 
 

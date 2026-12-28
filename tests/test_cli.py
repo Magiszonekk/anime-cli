@@ -848,9 +848,19 @@ def test_without_a_command_and_a_terminal_help_is_shown(
     assert interface.opened == []
 
 
-def test_help_says_that_anime_alone_opens_the_interface(monkeypatch, capsys):
+def test_help_begins_with_anime_alone_opening_the_interface(monkeypatch, capsys):
     in_terminal(monkeypatch, stdin=False, stdout=False)  # also under pytest -s
     main([])
 
-    help_text = " ".join(capsys.readouterr().out.split())
-    assert "Without a command, anime opens the full-screen interface." in help_text
+    usage, _, rest = capsys.readouterr().out.partition("\n\n")
+    first = usage.splitlines()[0]
+    assert first.split(maxsplit=2) == ["usage:", "anime", "open the full-screen interface"]
+    assert "  1 to 5, tab  change the tab\n" in rest
+
+
+def test_help_of_a_command_is_only_about_that_command(capsys):
+    with pytest.raises(SystemExit) as ended:
+        main(["search", "--help"])
+
+    assert ended.value.code == 0
+    assert capsys.readouterr().out.startswith("usage: anime search [-h]")
