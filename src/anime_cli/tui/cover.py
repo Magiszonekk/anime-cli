@@ -206,7 +206,7 @@ class Cover(Widget):
             screen.call_after_refresh(_forget, self.app, number)
 
     def _resumed(self, _: object) -> None:
-        # After ctrl+z the terminal may have lost the picture, and it looks for one only in text
+        # While stopped, the terminal may have lost the picture, and it looks for one only in text
         # that is written anew. Textual does not paint the screen again by itself.
         if self._drawing and self._drawing.number is not None:
             _send(self.app, self._drawing)

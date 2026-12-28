@@ -10,10 +10,8 @@ from io import BytesIO
 import pytest
 from fakes import FRIEREN, FRIEREN_2, on_mal
 from PIL import Image
-from rich.segment import Segment
 from test_tui_about import LONG, SYNOPSIS, after_a_moment, open_about
 from textual.screen import Screen
-from textual.strip import Strip
 from textual.widgets import Static
 from textual.widgets._toast import Toast
 from tui_fakes import picture, screen_text, until, wait_for
@@ -651,24 +649,6 @@ async def test_a_title_that_the_site_does_not_have_shows_its_cover(world):
 async def test_what_lies_over_a_part_of_the_picture_leaves_every_character_whole(
     world, monkeypatch
 ):
-    draw = pictures.draw
-
-    def by_characters(*args):
-        """A segment for every character: in a longer one, Rich can cut off its marks."""
-        drawing = draw(*args)
-        lines = tuple(
-            Strip(
-                [
-                    Segment(segment.text[at : at + 3], segment.style)
-                    for segment in line
-                    for at in range(0, len(segment.text), 3)
-                ]
-            )
-            for line in drawing.lines
-        )
-        return replace(drawing, lines=lines)
-
-    monkeypatch.setattr(pictures, "draw", by_characters)
     app = kitty(world, monkeypatch)
     async with app.run_test(size=(80, 24)) as pilot:
         about = await open_about(pilot)

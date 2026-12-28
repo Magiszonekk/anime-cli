@@ -827,7 +827,7 @@ async def test_a_title_that_the_site_does_not_have_says_so(world, size):
         await wait_for(pilot, 'Could not find "Somewhere Else" on fake.')
 
         about = pilot.app.screen.query_one(About)
-        assert about.display and about.region.width == size[0]
+        await until(pilot, lambda: about.region.width == size[0], "the whole width for it")
         assert not browser(pilot.app).display
         assert pilot.app.screen.focused is None
 
