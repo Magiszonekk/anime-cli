@@ -79,9 +79,8 @@ class Cover(Widget):
         self.app.app_resume_signal.subscribe(self, self._resumed)
 
     def on_unmount(self) -> None:
-        drawing, self._drawing = self._drawing, None
-        if drawing and drawing.number is not None:  # its screen has been closed
-            self.app.call_after_refresh(_forget, self.app, drawing.number)
+        if self._drawing and self._drawing.number is not None:  # its screen has been closed
+            self.app.call_after_refresh(_forget, self.app, self._drawing.number)
 
     def show(self, address: str | None, coming: bool = False) -> None:
         """Make room for the cover at ``address``, or with ``coming`` for one not yet known.
@@ -195,12 +194,12 @@ class Cover(Widget):
 
     def _drop(self) -> None:
         """Take the picture off the screen, and then out of the terminal."""
-        if self._drawing is None:
-            return
+        if self._drawing is None or not self.is_attached:
+            return  # if it is not, its screen goes: on_unmount() or the end of the app see to it
         number, self._drawing, self._drawn = self._drawing.number, None, None
         self.refresh()
-        # The screen hears of this only when the widget is idle. Until then it could paint a new
-        # name beside the old picture, or run the removal before its lines are gone. So tell it now.
+        # The screen hears of a refresh only once the widget is idle. Until then it could paint a
+        # new name beside the old picture, so it is told at once, and asked to remove it after that.
         screen = self.screen
         screen.post_message(Update(self))
         if number is not None:

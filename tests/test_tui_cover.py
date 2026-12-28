@@ -65,6 +65,8 @@ class Terminal:
         self.app = app
         self.log = []  # "send" or "forget" with a number, "paint" with the numbers then shown
         self.pictures = []  # the data of each one sent, as it was written
+        self.text = []  # what each repaint writes, without the colours
+        self.ending = False  # the screen with the lines is about to be left
         self._paint = app._display
         monkeypatch.setattr(app._driver, "write", self.write)
         monkeypatch.setattr(app, "_display", self.display)
@@ -74,13 +76,19 @@ class Terminal:
             self.pictures.append(data)
             self.log.append(("send", int(re.search(r"i=(\d+)", data)[1])))
         for number in re.findall(r"a=d,d=I,i=(\d+)", data):
-            assert int(number) not in self.painted, f"removed while shown: {self.log}"
+            assert self.ending or int(number) not in self.painted, (
+                f"removed while shown: {self.log}"
+            )
             self.log.append(("forget", int(number)))
 
     def display(self, screen, renderable):
         self._paint(screen, renderable)
         if renderable is not None and not self.app._batch_count:
-            self.log.append(("paint", numbers(self.app)))
+            shown = numbers(self.app)
+            assert self.ending or shown <= self.held, f"shown, but not there: {self.log}"
+            self.log.append(("paint", shown))
+            written = renderable.render_segments(self.app.console)
+            self.text.append(re.sub(r"\x1b\[[\d;?]*[A-Za-z]", "", written))
 
     @property
     def painted(self):
@@ -306,6 +314,17 @@ async def test_there_is_no_place_when_there_will_be_no_cover(
         assert world.covers.asked == []
 
 
+async def test_a_title_that_brings_its_address_has_its_cover_also_without_a_description(world):
+    world.mal.error = MalError("Could not reach it.")
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: shown(app) == {RED}, "the cover")
+        await wait_for(pilot, "Could not reach it.")
+        assert rows(app)[0] == f"{PLACE}  Frieren"
+
+
 @pytest.mark.parametrize("data", [None, b"<html>Not found</html>"], ids=["no answer", "no image"])
 async def test_a_cover_that_cannot_be_loaded_or_drawn_leaves_no_trace(world, data):
     if data is None:
@@ -477,9 +496,9 @@ async def test_the_terminal_forgets_the_pictures_when_the_program_ends(world, mo
         above.show(SECOND)
         await until(pilot, lambda: len(terminal.held) == 2 and terminal.painted, "both pictures")
 
-        # Textual goes back to the other screen of the terminal before it removes anything.
-        monkeypatch.setattr(terminal, "display", lambda screen, renderable: None)
-        terminal.log.append(("paint", set()))  # as the terminal then shows none of them
+        # Textual goes back to the other screen of the terminal before it removes any widget,
+        # and from there the pictures cannot be reached. So they go while their lines are there.
+        terminal.ending = True
         if leaving == "by a key":
             await pilot.press("q")
         else:
@@ -495,12 +514,14 @@ async def test_after_a_suspension_the_picture_is_sent_again_and_painted(world, m
         about.show(FIRST)
         await until(pilot, lambda: terminal.painted, "the lines")
         [number] = terminal.painted
-        before = len(terminal.log)
+        before, painted = len(terminal.log), len(terminal.text)
 
         app.app_resume_signal.publish(app)  # as Textual does after ctrl+z and fg
         await until(pilot, lambda: ("paint", {number}) in terminal.log[before:], "the lines")
         assert terminal.log[before] == ("send", number)
         assert terminal.pictures == [terminal.pictures[0]] * 2
+        # The terminal shows an empty screen by then, so all of it has to be written again.
+        await until(pilot, lambda: SYNOPSIS in "".join(terminal.text[painted:]), "the text")
 
 
 @pytest.mark.parametrize(
@@ -603,3 +624,67 @@ async def test_quitting_does_not_wait_for_a_cover(world):
         [job] = [each for each in set(threading.enumerate()) - others if each.name == "anime-job"]
         await pilot.press("q")
     assert job.is_alive()  # the program has ended without it
+
+
+async def test_a_long_drag_of_the_edge_of_the_window_needs_one_drawing(world, monkeypatch):
+    monkeypatch.setattr("anime_cli.tui.about._DELAY", 1.5)  # far longer than a step
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: terminal.painted, "the lines")
+        for height in (26, 28, 30, 32, 34):  # longer than the delay altogether
+            await pilot.resize_terminal(80, height)
+            await pilot.pause(0.4)
+        await until(pilot, lambda: len(terminal.pictures) > 1, "the next picture")
+        assert len(terminal.pictures) == 2
+        assert "r=17," in terminal.pictures[1]  # for the last of the sizes
+
+
+@pytest.mark.parametrize(
+    ("cell", "place", "size"),
+    [((20, 40), "c=17,r=12,", (340, 480)), ((16, 40), "c=21,r=12,", (336, 480))],
+    ids=["larger", "narrower"],
+)
+async def test_other_letters_are_noticed_also_where_the_window_keeps_its_rows(
+    world, monkeypatch, cell, place, size
+):
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: terminal.pictures, "the picture")
+
+        monkeypatch.setattr(pictures, "cell_size", lambda: cell)
+        await pilot.resize_terminal(90, 24)
+        await until(pilot, lambda: len(terminal.pictures) == 2, "the next picture")
+        assert place in terminal.pictures[1] and pixels(terminal.pictures[1]) == size
+
+
+@pytest.mark.parametrize(
+    ("size", "keys"),
+    [((120, 30), []), ((80, 24), ["i"])],
+    ids=["beside the episodes", "instead of them"],
+)
+async def test_the_screen_of_a_title_has_the_place_from_the_start(world, size, keys):
+    def line_with(text):
+        return next((number for number, line in enumerate(rows(app)) if text in line), None)
+
+    world.mal.responds.clear()
+    app = world.start()
+    async with app.run_test(size=size) as pilot:
+        app.open_title(FRIEREN)
+        await until(pilot, lambda: getattr(app.screen, "_sessions", None), "the episodes")
+        await pilot.press(*keys, "f24")  # a key that does nothing, for no keys at all
+        await until(pilot, lambda: (line_with("Loading…") or 0) > 8, "the empty place above")
+        waiting = line_with("Loading…")
+
+        world.mal.responds.set()
+        await until(pilot, lambda: shown(app) == {RED}, "the cover")
+        await wait_for(pilot, SYNOPSIS)
+        assert line_with(SYNOPSIS) == waiting  # nothing has jumped
+        genres = rows(app)[line_with("Adventure, Fantasy")]
+        assert "▀" * 15 + "  Adventure, Fantasy" in genres
+        assert rows(app)[line_with("Adventure, Fantasy") + 1].endswith("Studio: Madhouse")
