@@ -39,8 +39,8 @@ _MARKS = (
 # What covers come in. Pillow reads far more, and hands PostScript to Ghostscript.
 _FORMATS = ("JPEG", "PNG", "WEBP", "GIF")
 _LARGEST = 16_000_000  # pixels, much more than a cover has, and decoding them takes memory
-# Pillow warns on stderr about some pictures, which would land in the interface. catch_warnings()
-# cannot keep that away: draw() runs in threads, and they share the filters.
+# draw() prints nothing, also not what Pillow warns about some pictures. catch_warnings() would not
+# do: draw() runs in threads, and they share the filters.
 warnings.filterwarnings("ignore", module=r"PIL\.")
 # Other programs in the same window have pictures too, so do not start where everybody does.
 _numbers = count(random.randrange(0x010000, 0xF00000))
