@@ -1,11 +1,14 @@
 """The cover in the description of a title, over the real app and backend and stand-ins."""
 
+import base64
 import re
 import threading
 from dataclasses import replace
+from io import BytesIO
 
 import pytest
 from fakes import FRIEREN, FRIEREN_2, on_mal
+from PIL import Image
 from test_tui_about import LONG, SYNOPSIS, after_a_moment, open_about
 from textual.screen import Screen
 from textual.widgets._toast import Toast
@@ -36,6 +39,13 @@ def characters(monkeypatch):
 def two_covers(world):
     world.mal.titles = [FIRST, SECOND]
     world.covers.pictures = {COVER: picture("red"), COVER_2: picture("blue")}
+
+
+@pytest.fixture(autouse=True)
+def nothing_in_the_way(monkeypatch):
+    """Of what would turn real pictures into blocks, wherever the tests are run."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("ZELLIJ", raising=False)
 
 
 def kitty(world, monkeypatch):
@@ -96,6 +106,18 @@ def numbers(app):
 def rows(app):
     """The lines of the screen, with all that is at their left."""
     return [strip.text.rstrip() for strip in app.screen._compositor.render_strips()]
+
+
+def drawn(app):
+    """The columns and rows of the cover on the screen as blocks."""
+    counts = [count for line in rows(app) if (count := line.count("▀"))]
+    return (max(counts), len(counts)) if counts else (0, 0)
+
+
+def pixels(upload):
+    """The size of the PNG in an upload."""
+    data = "".join(re.findall(r";([^\x1b]*)\x1b", upload))
+    return Image.open(BytesIO(base64.standard_b64decode(data))).size
 
 
 def shown(app):
@@ -502,3 +524,82 @@ async def test_real_pictures_only_where_they_can_be_shown(world, monkeypatch, en
         about.show(FIRST)
         await until(pilot, lambda: terminal.painted if real else shown(app), "the cover")
         assert bool(terminal.pictures) is real
+
+
+async def test_another_size_of_the_window_gives_the_picture_another_size(world, monkeypatch):
+    monkeypatch.setattr("anime_cli.tui.about._DELAY", 1.0)  # longer than the steps take under load
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: terminal.painted, "the lines")
+        [first] = terminal.painted
+        for height in (30, 36, 40):  # as from dragging the edge
+            await pilot.resize_terminal(80, height)
+        await until(pilot, lambda: terminal.painted - {first}, "the new picture")
+        await until(pilot, lambda: terminal.held == terminal.painted, "the old one to go")
+        assert len(terminal.pictures) == 2  # none for the sizes in between
+        assert "c=28,r=20," in terminal.pictures[1]
+        assert pixels(terminal.pictures[1]) == (280, 400)
+        assert world.mal.described == [FRIEREN.mal_id]
+
+
+async def test_other_letters_get_a_picture_of_their_size(world, monkeypatch):
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: terminal.pictures, "the picture")
+        assert pixels(terminal.pictures[0]) == (170, 240)
+
+        monkeypatch.setattr(pictures, "cell_size", lambda: (14, 28))
+        await pilot.resize_terminal(60, 18)  # fewer of them fit into the window now
+        await until(pilot, lambda: len(terminal.pictures) == 2, "the next picture")
+        assert "c=13,r=9," in terminal.pictures[1]
+        assert pixels(terminal.pictures[1]) == (182, 252)
+
+
+async def test_until_the_new_size_is_drawn_the_place_is_empty(world):
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: drawn(app) == (17, 12), "the cover")
+        world.covers.responds.clear()
+
+        await pilot.resize_terminal(80, 16)
+        await until(pilot, lambda: len(world.covers.asked) == 2, "the next request")
+        assert drawn(app) == (0, 0)  # not a part of the old one
+        assert rows(app)[0].index("Frieren") == 14  # the place has its new size already
+        world.covers.responds.set()
+        await until(pilot, lambda: drawn(app) == (11, 8), "the cover")
+
+
+async def test_the_picture_follows_a_window_that_changed_under_another_screen(world):
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: drawn(app) == (17, 12), "the cover")
+        await app.push_screen(Screen())
+        await pilot.resize_terminal(80, 40)
+        await after_a_moment(pilot, world)
+        assert world.covers.asked == [COVER]
+
+        await app.pop_screen()
+        await until(pilot, lambda: drawn(app) == (28, 20), "the cover")
+
+
+async def test_quitting_does_not_wait_for_a_cover(world):
+    world.covers.responds.clear()
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        others = set(threading.enumerate())
+        about.show(FIRST)
+        await until(pilot, lambda: world.covers.asked, "the request")
+        [job] = [each for each in set(threading.enumerate()) - others if each.name == "anime-job"]
+        await pilot.press("q")
+    assert job.is_alive()  # the program has ended without it
