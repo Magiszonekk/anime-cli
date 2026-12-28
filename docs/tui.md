@@ -1,6 +1,6 @@
 # TUI: projekt
 
-Stan: gotowe w 0.3.0 (2026-12-28), właściciel wypróbował układ i klawisze.
+Stan: gotowe w 0.3.0 (2026-12-28), właściciel wypróbował układ i klawisze. Okładki dochodzą w 0.4.0.
 
 `anime` bez komendy otwiera pełnoekranowy interfejs. Robi to samo co komendy i korzysta z tego
 samego rdzenia. Dochodzą: opis tytułu obok listy, przełączanie list jednym klawiszem i
@@ -104,6 +104,8 @@ oknie pod `i`. Stoi po lewej od nazwy i faktów, a opis jest pod nimi i przewija
   Okładki innego tytułu nie widać tam nigdy.
 - kitty i Ghostty pokazują prawdziwy obraz, pozostałe terminale kolorowe bloki, dwa piksele na znak.
   tmux i Zellij nie przepuszczają obrazów, więc w nich też są bloki, nawet w kitty.
+- Okno na wierzchu przyciemnia ekran pod sobą. Prawdziwy obraz wtedy znika, bo jego numer to kolor
+  znaków, i wraca po zamknięciu okna.
 - Okładki zostają tylko w pamięci, ostatnie 60. Kończąc, program każe terminalowi zapomnieć obrazy.
 
 ## Odtwarzanie

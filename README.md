@@ -56,7 +56,9 @@ browsing meanwhile. That needs a graphical session, over plain ssh no window can
 | `esc` | go back, end a filter, leave the search |
 | `q` | quit, or `ctrl+q` while you are typing |
 
-It needs 80 columns. From 110 on, the description of a title stands beside the list.
+It needs 80 columns. From 110 on, the description of a title stands beside the list, with its cover.
+The cover is a real picture in kitty and Ghostty, and coloured blocks in other terminals and inside
+tmux or Zellij.
 
 The commands do one thing each:
 
@@ -99,9 +101,9 @@ because the rules of MyAnimeList do not allow sharing one:
 2. Set App Type to `other` and App Redirect URL to `http://localhost:8765/callback`.
 3. Paste its Client ID into the window that opens with `a`, or when a command asks for it.
 
-That is enough for seasons and descriptions. To track what you watch, log in, in the same window or
-with `anime login`, and allow access in the browser. If the browser is on another computer, copy
-the address it ends up at and paste it into the terminal.
+That is enough for seasons, descriptions and covers. To track what you watch, log in, in the same
+window or with `anime login`, and allow access in the browser. If the browser is on another
+computer, copy the address it ends up at and paste it into the terminal.
 
 Every finished episode then raises the count on your list, also the ones you finished here before
 your first login. The title moves to "watching", and to "completed" after its last episode. The
@@ -122,7 +124,7 @@ When the site changes, playback can break until the module for it is updated.
 
 ## Planned
 
-- Covers, skipping openings, downloads, recommendations
+- Search by tags, skipping openings, downloads, recommendations
 - An AUR package
 
 Design notes (in Polish): [docs/koncept.md](docs/koncept.md) and [docs/tui.md](docs/tui.md)
