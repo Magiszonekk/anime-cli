@@ -116,11 +116,12 @@ def _real(picture: Image.Image, columns: int, rows: int, cell: tuple[int, int]) 
     data = base64.standard_b64encode(png.getvalue()).decode()
     number = next(_numbers)
     # The first part says what it is: a PNG with this number, to be shown by placeholders in so
-    # many columns and rows, and without an answer, which would arrive among the keys.
-    head = f"a=T,U=1,q=2,f=100,i={number},c={columns},r={rows},"
+    # many columns and rows. No part may be answered, an answer would arrive among the keys. kitty
+    # would do with q=2 on the first one, Zellij needs it on each.
+    head = f"a=T,U=1,f=100,i={number},c={columns},r={rows},"
     parts = [data[at : at + 4096] for at in range(0, len(data), 4096)]
     upload = "".join(
-        f"\x1b_G{'' if index else head}m={int(index < len(parts) - 1)};{part}\x1b\\"
+        f"\x1b_G{'' if index else head}q=2,m={int(index < len(parts) - 1)};{part}\x1b\\"
         for index, part in enumerate(parts)
     )
     style = Style(color=Color.from_rgb(*number.to_bytes(3, "big")))

@@ -90,7 +90,9 @@ def test_the_first_part_of_an_upload_says_what_it_is():
         "m": "1",
     }
     assert len(others) > 2
-    assert [keys for keys, _ in others] == [{"m": "1"}] * (len(others) - 1) + [{"m": "0"}]
+    # Zellij reads the parts one by one and answers each that does not ask it to be quiet.
+    middle, end = {"q": "2", "m": "1"}, {"q": "2", "m": "0"}
+    assert [keys for keys, _ in others] == [middle] * (len(others) - 1) + [end]
 
 
 def test_a_part_holds_4096_characters_at_most():
