@@ -4,7 +4,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from textual.app import ComposeResult
-from textual.containers import VerticalScroll
+from textual.containers import HorizontalGroup, VerticalScroll
 from textual.content import Content
 from textual.screen import Screen
 from textual.timer import Timer
@@ -16,6 +16,7 @@ from anime_cli.models import Anime
 from anime_cli.text import printable
 from anime_cli.tui import background
 from anime_cli.tui.backend import Access, explain
+from anime_cli.tui.cover import Cover
 from anime_cli.tui.playback import same_title
 
 if TYPE_CHECKING:
@@ -32,6 +33,8 @@ class About(VerticalScroll, can_focus=False):
     and only when the same title stays for a moment, so that moving through a long list does not
     send a request for every row. Nothing is asked for while the widget is not displayed.
 
+    The cover of the title stands left of everything but the synopsis, and is loaded likewise.
+
     The screen decides when it is displayed, how wide it is and which keys call scroll_text().
     """
 
@@ -43,9 +46,15 @@ class About(VerticalScroll, can_focus=False):
         scrollbar-gutter: stable;
         scrollbar-size-vertical: 1;
     }
-    About > Static {
+    About > Static, About > HorizontalGroup {
         max-width: 91;  /* 90 columns of text, longer lines are tiring to read */
+    }
+    About Static {
         padding-right: 1;  /* apart from the scrollbar */
+    }
+    About > HorizontalGroup > Static {
+        width: 1fr;
+        margin-bottom: 1;  /* before the synopsis */
     }
     About > .about--muted { color: $foreground-muted; }
     About:ansi > .about--muted { color: $foreground; text-style: dim; }
@@ -57,7 +66,9 @@ class About(VerticalScroll, can_focus=False):
         """Without ``heading`` the name and the facts are left out, for a screen that has them."""
         super().__init__(id=id, classes=classes)
         self._heading = heading
-        self._text = Static(markup=False)
+        self._cover = Cover()
+        self._beside = Static(markup=False)  # name, facts, genres and studio: beside the cover
+        self._text = Static(markup=False)  # the synopsis or why there is none: below both
         self._title: Anime | MalTitle | None = None  # what is described, None also for a message
         self._problem: Exception | None = None  # why its description could not be loaded
         self._changes = 0  # how often titles_changed has said that things may be different now
@@ -66,6 +77,9 @@ class About(VerticalScroll, can_focus=False):
         self._was_shown = False  # in the latest layout of the screen
 
     def compose(self) -> ComposeResult:
+        with HorizontalGroup():
+            yield self._cover
+            yield self._beside
         yield self._text
 
     def on_mount(self) -> None:
@@ -77,6 +91,11 @@ class About(VerticalScroll, can_focus=False):
     def on_show(self) -> None:
         self._laid_out(self.screen)
 
+    def on_cover_stale(self, event: Cover.Stale) -> None:
+        event.stop()
+        self._stop_waiting()  # only the last of several sizes needs a picture
+        self._ask_soon()
+
     def show(self, title: Anime | MalTitle | Details | None) -> None:
         """Describe another title, None for nothing. Can be called for every move of a cursor.
 
@@ -86,19 +105,28 @@ class About(VerticalScroll, can_focus=False):
             title = title.title  # the backend, where they come from, remembers the rest
         before, self._title = self._title, title
         self._problem = None  # shown once more, so try once more
+        self._cover.retry()
         if title is None or before is None or not same_title(_anime(title), _anime(before)):
             self._stop_waiting()  # the moment starts over
             self.scroll_home(animate=False, immediate=True, force=True)
         if title is None:
+            self._write_beside([])
+            self._cover.show(None)
             self._text.update("")
         self._draw()
         self._ask_soon()
 
-    def show_message(self, text: str) -> None:
-        """Show a sentence instead, for example why there is no description."""
+    def show_message(self, text: str, loading: Anime | None = None) -> None:
+        """Show a sentence instead, for example why there is no description.
+
+        With ``loading`` it stands in for the description of that title, which is on its way, and
+        the place for its cover is kept.
+        """
         self._title = None
         self._stop_waiting()
         self.scroll_home(animate=False, immediate=True, force=True)
+        self._write_beside([])
+        self._cover.show(None, coming=loading is not None and self._can_be_described(loading))
         self._text.update(Content.styled(printable(text), _MUTED))
 
     def scroll_text(self, direction: int) -> None:
@@ -125,14 +153,25 @@ class About(VerticalScroll, can_focus=False):
                 notes.append(f"{label}: {studios}")
         lines = [Content.styled(name, "bold")]
         lines += [Content.styled(note, _MUTED) for note in notes]
-        if lines := [line for line in lines if line]:
-            lines.append(Content(""))
+        self._write_beside([line for line in lines if line])
         if details and details.synopsis:
             # Unchanged, as the API agreement wants it. Line by line, to keep the paragraphs.
-            lines.append(Content("\n".join(map(printable, details.synopsis.splitlines()))))
+            self._text.update(Content("\n".join(map(printable, details.synopsis.splitlines()))))
         else:
-            lines.append(Content.styled(self._why_not(anime, details), _MUTED))
-        self._text.update(Content("\n").join(lines))
+            self._text.update(Content.styled(self._why_not(anime, details), _MUTED))
+        address = title.cover if isinstance(title, MalTitle) else None
+        if address is None and details:
+            address = details.title.cover
+        # A title of the video site has its address only with the description.
+        coming = isinstance(title, Anime) and not details and not self._problem
+        self._cover.show(address, coming=coming and self._can_be_described(anime))
+
+    def _write_beside(self, lines: list[Content]) -> None:
+        self._beside.update(Content("\n").join(lines))
+        self._beside.display = bool(lines)  # empty, it would still keep its margin
+
+    def _can_be_described(self, anime: Anime) -> bool:
+        return anime.mal_id is not None and self.app.backend.access is not Access.NOTHING
 
     def _why_not(self, anime: Anime, details: Details | None) -> str:
         """Why there is no synopsis to show."""
@@ -167,7 +206,7 @@ class About(VerticalScroll, can_focus=False):
         self._ask_soon()
 
     def _ask_soon(self) -> None:
-        if self._wait is None and self.is_mounted and self._missing():
+        if self._wait is None and self.is_mounted and (self._missing() or self._cover.missing):
             self._wait = self.set_timer(_DELAY, self._ask)
 
     def _stop_waiting(self) -> None:
@@ -178,10 +217,13 @@ class About(VerticalScroll, can_focus=False):
     def _ask(self) -> None:
         self._wait = None
         self._draw()  # another About may have loaded the title meanwhile
-        anime = self._missing()
         # Not is_current: Textual says that also of the screen under the top one, however covered.
-        if anime is None or not (self._is_shown and self.screen.is_active):
+        if not (self._is_shown and self.screen.is_active):
             return  # _laid_out() and _screen_changed() bring us back here
+        self._cover.load()
+        anime = self._missing()
+        if anime is None:
+            return
         self._asking.add(anime.mal_id)
         background.run(
             self,
@@ -194,7 +236,8 @@ class About(VerticalScroll, can_focus=False):
         self._asking.discard(mal_id)
         if self._describes(mal_id):  # else it is there when the cursor comes back
             self._draw()
-            self._ask_soon()
+            if self._wait is None:
+                self._ask()  # the title has stayed, its cover need not wait once more
 
     def _failed(self, mal_id: int, changes: int, error: Exception) -> None:
         self._asking.discard(mal_id)
@@ -210,6 +253,7 @@ class About(VerticalScroll, can_focus=False):
     def _titles_changed(self, _: None) -> None:
         self._changes += 1
         self._problem = None  # there may be a Client ID now, or a working connection
+        self._cover.retry()
         self._catch_up()
 
     @property

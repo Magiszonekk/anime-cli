@@ -363,7 +363,8 @@ class TitleScreen(Screen[None]):
         if self._details or self.anime.mal_id is None:
             self._about.show(self._details or self.anime)  # nothing to load
             return
-        self._about.show_message("Loading…")  # given the title, it would ask for itself
+        # Given the title, About would ask for itself.
+        self._about.show_message("Loading…", loading=self.anime)
         self._describing = background.run(
             self,
             partial(self.app.backend.details, self.anime),
