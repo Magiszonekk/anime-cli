@@ -7,6 +7,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 
+import pytest
 from PIL import Image
 
 from anime_cli.tui import pictures
@@ -176,3 +177,38 @@ def test_blocks_show_two_pixels_in_a_character_the_upper_one_in_front():
     away_from_the_borders = list(drawing.lines[1])[4].style
     assert math.dist(away_from_the_borders.color.triplet, RED) < 8
     assert math.dist(away_from_the_borders.bgcolor.triplet, RED) < 8
+
+
+@pytest.mark.parametrize("real", [True, False], ids=["picture", "blocks"])
+@pytest.mark.parametrize("cell", [(10, 20), (8, 20), (14, 28)])
+@pytest.mark.parametrize(
+    "size",
+    [
+        (425, 600),
+        (600, 600),
+        (900, 400),
+        (20, 900),
+        (900, 20),
+        (2, 900),
+        (900, 2),
+        (30, 42),
+        (1, 1),
+    ],
+)
+def test_a_picture_is_as_large_as_it_fits_and_keeps_its_proportions(size, cell, real):
+    columns, rows = 28, 20
+
+    drawing = pictures.draw(data_of(Image.new("RGB", size)), columns, rows, cell, real)
+
+    across, down = drawing.lines[0].cell_length, len(drawing.lines)
+    assert {line.cell_length for line in drawing.lines} == {across}
+    assert 1 <= across <= columns and 1 <= down <= rows
+    assert across == columns or down == rows
+    # Without rounding to whole characters, of which there is one at least.
+    scale = min(columns * cell[0] / size[0], rows * cell[1] / size[1])
+    assert abs(across - max(1, size[0] * scale / cell[0])) <= 0.5
+    assert abs(down - max(1, size[1] * scale / cell[1])) <= 0.5
+    if real:
+        keys = codes(drawing.upload)[0][0]
+        assert (keys["c"], keys["r"]) == (str(across), str(down))
+        assert sent(drawing.upload).size in (size, (across * cell[0], down * cell[1]))
