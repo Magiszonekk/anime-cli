@@ -1,14 +1,16 @@
 """Talks to the real MyAnimeList: MAL_CLIENT_ID=... uv run pytest -m live"""
 
 import os
+from contextlib import closing
 from datetime import date
 
 import pytest
 
-from anime_cli.mal import Airing, InvalidClientId, MyAnimeList, Rejected, season_at
+from anime_cli.mal import Airing, Covers, InvalidClientId, MyAnimeList, Rejected, season_at
 from anime_cli.models import Audio
 from anime_cli.providers.miruro import Miruro
 from anime_cli.session import open_title
+from anime_cli.tui import pictures
 
 pytestmark = pytest.mark.live
 
@@ -42,6 +44,20 @@ def test_popular_titles_are_found_on_the_video_site(mal):
             found, episodes = open_title(site, anime, Audio.SUB)
             assert found.mal_id == anime.mal_id
             assert episodes
+
+
+def test_popular_titles_have_covers_that_can_be_drawn(mal):
+    titles = mal.season(*season_at(date.today()))[:10]
+
+    with closing(Covers()) as covers:
+        for title in titles:
+            assert title.cover, title.anime.title
+            data = covers.load(title.cover)
+            for real in (True, False):
+                drawing = pictures.draw(data, 28, 20, (10, 20), real)
+                across, down = drawing.lines[0].cell_length, len(drawing.lines)
+                # It fills a place of 5 by 7 one way or the other, and is taller than wide.
+                assert (across == 28 and 16 <= down <= 20) or (down == 20 and 20 <= across <= 28)
 
 
 def test_details_of_a_title(mal):
