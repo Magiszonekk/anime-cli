@@ -95,8 +95,9 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 Okładka jest wszędzie tam, gdzie opis tytułu: obok list od 110 kolumn, na ekranie tytułu, a w wąskim
 oknie pod `i`. Stoi po lewej od nazwy i faktów, a opis jest pod nimi i przewija się razem z nią.
 
-- Miejsce na okładkę ma połowę wysokości okna, najwyżej 20 wierszy, i proporcje 5:7. Obraz mieści się w
-  nim cały, bez przycinania i zniekształceń.
+- Miejsce na okładkę ma proporcje 5:7. Zajmuje najwyżej połowę wysokości okna, 20 wierszy i połowę
+  szerokości opisu, żeby obok zmieściły się nazwa i fakty. Obraz mieści się w nim cały, bez
+  przycinania i zniekształceń.
 - Miejsce jest zajęte od razu, więc tekst nie skacze, gdy obraz przyjdzie. Gdy tytuł nie ma okładki albo
   nie da się jej wczytać, tekst zajmuje całą szerokość. Komunikatu nie ma, to tylko ozdoba.
 - Obraz pobiera się tak jak opis, gdy kursor postoi na tytule 0,3 s. Do tego czasu miejsce jest puste.
