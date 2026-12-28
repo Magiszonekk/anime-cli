@@ -1,6 +1,7 @@
 """Pictures as the characters of a terminal, and what is sent to it beside them."""
 
 import base64
+import math
 import random
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,7 @@ from PIL import Image
 from anime_cli.tui import pictures
 
 CELL = (10, 20)  # pixels of a character
+RED, GREEN, BLUE, YELLOW = (220, 40, 40), (40, 160, 60), (40, 70, 200), (240, 200, 40)
 PLACEHOLDER = "\U0010eeee"
 # The marks that the protocol lists for 0, 1, 2 and so on, as far as a cover needs them.
 MARKS = [
@@ -148,3 +150,29 @@ def test_two_drawings_never_have_the_same_number():
 
 def test_the_terminal_is_told_to_forget_a_picture_without_answering():
     assert pictures.removal(70000) == "\x1b_Ga=d,d=I,i=70000,q=2\x1b\\"
+
+
+def test_blocks_show_two_pixels_in_a_character_the_upper_one_in_front():
+    picture = Image.new("RGB", (200, 200))
+    # The border between the upper and the lower quarters runs through the middle of a row.
+    picture.paste(RED, (0, 0, 100, 90))
+    picture.paste(GREEN, (100, 0, 200, 90))
+    picture.paste(BLUE, (0, 90, 100, 200))
+    picture.paste(YELLOW, (100, 90, 200, 200))
+
+    drawing = pictures.draw(data_of(picture), 20, 10, CELL, real=False)
+
+    assert (drawing.upload, drawing.number) == ("", None)
+    assert len(drawing.lines) == 10
+    above, below = [RED] * 10 + [GREEN] * 10, [BLUE] * 10 + [YELLOW] * 10
+
+    def seen(colour):
+        return min((RED, GREEN, BLUE, YELLOW), key=lambda known: math.dist(known, colour.triplet))
+
+    for row, line in enumerate(drawing.lines):
+        assert text(line) == "▀" * 20
+        assert [seen(cell.style.color) for cell in line] == (above if row < 5 else below), row
+        assert [seen(cell.style.bgcolor) for cell in line] == (above if row < 4 else below), row
+    away_from_the_borders = list(drawing.lines[1])[4].style
+    assert math.dist(away_from_the_borders.color.triplet, RED) < 8
+    assert math.dist(away_from_the_borders.bgcolor.triplet, RED) < 8
