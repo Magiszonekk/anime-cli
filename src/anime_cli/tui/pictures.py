@@ -59,8 +59,8 @@ class Drawing:
 
 def supported(environ: Mapping[str, str]) -> bool:
     """Whether the terminal shows real pictures, judged by the variables that it sets."""
-    # Not by KITTY_WINDOW_ID: tmux hands that on, but not the pictures.
-    return environ.get("TERM") in ("xterm-kitty", "xterm-ghostty")
+    # Not by KITTY_WINDOW_ID: tmux hands that on, but not the pictures. Zellij even keeps TERM.
+    return environ.get("TERM") in ("xterm-kitty", "xterm-ghostty") and "ZELLIJ" not in environ
 
 
 def cell_size() -> tuple[int, int]:

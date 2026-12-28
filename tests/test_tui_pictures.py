@@ -376,12 +376,13 @@ def test_what_pillow_complains_about_is_not_printed():
         # tmux in kitty hands the variables of kitty on, but not the pictures
         ({"TERM": "tmux-256color", "KITTY_WINDOW_ID": "1", "KITTY_PID": "2"}, False),
         ({"TERM": "screen-256color", "TERM_PROGRAM": "ghostty"}, False),
+        ({"TERM": "xterm-kitty", "ZELLIJ": "0"}, False),  # it keeps TERM and shows nothing
         ({"TERM": "xterm-256color", "COLORTERM": "truecolor"}, False),
         ({"TERM": "alacritty"}, False),
         ({}, False),
     ],
 )
-def test_real_pictures_go_by_term_alone(environ, real):
+def test_which_terminals_get_real_pictures(environ, real):
     assert pictures.supported(environ) is real
 
 

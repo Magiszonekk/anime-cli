@@ -103,6 +103,7 @@ oknie pod `i`. Stoi po lewej od nazwy i faktów, a opis jest pod nimi i przewija
 - Obraz pobiera się tak jak opis, gdy kursor postoi na tytule 0,3 s. Do tego czasu miejsce jest puste.
   Okładki innego tytułu nie widać tam nigdy.
 - kitty i Ghostty pokazują prawdziwy obraz, pozostałe terminale kolorowe bloki, dwa piksele na znak.
+  tmux i Zellij nie przepuszczają obrazów, więc w nich też są bloki, nawet w kitty.
 - Okładki zostają tylko w pamięci, ostatnie 60. Kończąc, program każe terminalowi zapomnieć obrazy.
 
 ## Odtwarzanie
