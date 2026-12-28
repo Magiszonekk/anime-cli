@@ -4,8 +4,8 @@ Oglądanie anime z terminala: wyszukiwanie, odtwarzanie w mpv, powrót do przerw
 odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI korzystają
 z tego samego rdzenia.
 
-Stan: decyzje D1–D5 zatwierdzone 2026-12-26, D6 2026-12-28. Etapy 1–3 gotowe, wersja 0.3.0. Zostało pierwsze
-logowanie na prawdziwe konto MAL.
+Stan: decyzje D1–D5 zatwierdzone 2026-12-26, D6–D8 2026-12-28. Etapy 1–3 i okładki gotowe (0.4.0), D7 i
+D8 są zaplanowane. Zostało pierwsze logowanie na prawdziwe konto MAL.
 
 ## Decyzje
 
@@ -45,8 +45,9 @@ API MAL ma gotową listę sezonu i nie wymaga do niej logowania, wystarczy Clien
 te same ID, po których rozpoznajemy tytuły w historii.
 
 Najpierw idą nowości, potem serie trwające od wcześniejszych sezonów, jedne i drugie od
-najpopularniejszych. Pomijamy teledyski, zwiastuny, reklamy i tytuły dla dorosłych. MAL
-domyślnie ukrywa też część zwykłych serii (np. „Ranma ½”), więc prosimy go o pełną listę.
+najpopularniejszych. Pomijamy teledyski, zwiastuny i reklamy. MAL domyślnie ukrywa część zwykłych serii
+(np. „Ranma ½”), więc prosimy go o pełną listę. Są w niej też tytuły dla dorosłych. MAL oznacza je tak
+samo jak część zwykłych serii, więc odróżniają je dopiero tagi (D8).
 
 Odrzucone:
 
@@ -75,6 +76,24 @@ Odrzucone:
 - biblioteka textual-image: jest tylko w AUR,
 - sixel i obraz umieszczany współrzędnymi (foot, WezTerm, Konsole): Textual nie wie o takim obrazie, więc
   program musiałby sam go czyścić przy przewijaniu i pod oknami.
+
+### D7. Źródło wideo jako osobny dodatek (zaplanowane)
+
+W anime-cli zostają interfejs, historia, odtwarzanie i MAL, bez żadnej strony z wideo. Moduł Miruro
+przechodzi do osobnego projektu, który ma anime-cli w zależnościach, więc jedna komenda instaluje całość.
+Gdy źródło trzeba wymienić albo usunąć, reszta programu zostaje bez zmian.
+
+Odrzucone: trzeci program jako instalator, bo dodatek sam dociąga anime-cli.
+
+### D8. Szukanie po tagach w katalogu MAL zapisanym na dysku (zaplanowane)
+
+API MAL nie szuka po samym tagu, ale podaje tagi przy każdym tytule. Program pobierze więc listę
+wszystkich tytułów, od najpopularniejszych, i przefiltruje ją sam. W próbie z 2026-12-28 były to 63
+zapytania, 37 s i 6 MB na dysku, ok. 25 500 tytułów bez teledysków i reklam. Szukanie trwało najwyżej 24 ms.
+
+Katalog pobiera się w tle przy pierwszym użyciu tagów i odświeża najwyżej raz w tygodniu, żeby nie
+obciążać MAL. Tytuły dla dorosłych (tagi Hentai i Erotica) widać, a przełącznik w ustawieniach je ukrywa,
+także w sezonach.
 
 ## Dane
 
@@ -139,7 +158,8 @@ Historia leży lokalnie w SQLite.
    strumień sam ustępuje kolejnemu.
 2. **MAL i listy.**
 3. **TUI.** Projekt ekranów: [tui.md](tui.md).
-4. **Dodatki i paczka AUR.** Okładki, pomijanie openingów, pobieranie, rekomendacje.
+4. **Dodatki i paczka AUR.** Okładki (gotowe), źródło jako dodatek (D7), szukanie po tagach (D8),
+   pomijanie openingów, pobieranie, rekomendacje.
 
 ## Stan implementacji
 
@@ -212,6 +232,26 @@ Znane ograniczenia:
   Plik MP4 nie odmawia takiego skoku, więc odcinek się kończy i liczy.
 - Odcinek 1080p otwiera okno większe niż mniejszy ekran.
 
+### Okładki (2026-12-28)
+
+Sprawdzone w kitty 0.51 na wirtualnym ekranie, z prawdziwymi okładkami i odcinkiem, a z okładkami z plików
+także w Ghostty 1.4, tmuxie i Zelliju:
+
+- okładka jest cała i przy właściwym tytule, także w trakcie odcinka i po szybkim przewijaniu listy,
+- pobiera się w 60–230 ms i rysuje w najwyżej 50 ms, poza wątkiem interfejsu,
+- najdłuższe zacięcie przy 3000 tytułów to 0,15–0,18 s, podobnie jak bez okładek,
+- po zmianie okładki, zamknięciu ekranu i wyjściu z programu terminal nie trzyma już obrazu,
+- aktualizacja z 0.3.0 zachowuje historię, logowanie i odcinek, który czekał na wysłanie.
+
+Niesprawdzone: prawdziwy ekran, a także WezTerm, Konsole i foot, które dostają bloki.
+
+Znane ograniczenia:
+
+- Pod oknem na wierzchu prawdziwy obraz znika do jego zamknięcia, bo przyciemnienie zmienia kolor znaków.
+- Do terminala idzie ok. 250 KB na okładkę, a przy bardzo dużych literach ok. 770 KB. Przez wolne ssh może
+  to być widać.
+- Interfejsu nie da się wstrzymać klawiszem ctrl+z, Textual go nie obsługuje.
+
 ## Dziennik decyzji
 
 - 2026-12-26: zatwierdzone D1 (własny moduł źródła), D2 (Python + Textual), D3 (MIT, kod
@@ -226,3 +266,5 @@ Znane ograniczenia:
 - 2026-12-28: właściciel wypróbował TUI i zgodził się na publikację 0.3.0. Po jego uwagach zakładki mają
   numery, a `anime --help` zaczyna się od samego `anime`. Okładki wchodzą do następnej wersji, najpierw
   dla kitty.
+- 2026-12-28: zatwierdzone D7 (źródło jako dodatek) i D8 (tagi), w tej kolejności, po okładkach. Tytułów
+  dla dorosłych właściciel nie chce domyślnie ukrywać.
