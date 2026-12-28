@@ -2,10 +2,16 @@
 
 import base64
 import math
+import os
 import random
 import re
+import struct
+import subprocess
+import sys
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -212,3 +218,118 @@ def test_a_picture_is_as_large_as_it_fits_and_keeps_its_proportions(size, cell, 
         keys = codes(drawing.upload)[0][0]
         assert (keys["c"], keys["r"]) == (str(across), str(down))
         assert sent(drawing.upload).size in (size, (across * cell[0], down * cell[1]))
+
+
+def png_chunk(kind, content):
+    checksum = struct.pack(">I", zlib.crc32(kind + content))
+    return struct.pack(">I", len(content)) + kind + content + checksum
+
+
+def claiming(width, height):
+    """A PNG of a few bytes that says it is this large."""
+    head = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    pixels = png_chunk(b"IDAT", zlib.compress(bytes(100)))
+    return b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", head) + pixels
+
+
+def with_a_damaged_chunk(data):
+    """Behind the pixels, where Pillow looks when it reads them and not when it opens."""
+    end = data.index(b"IEND") - 4
+    return data[:end] + png_chunk(b"iCCP", b"") + data[end:]
+
+
+def cut_off(format):
+    data = data_of(Image.new("RGB", (425, 600), "red"), format)
+    return data[: len(data) // 2]
+
+
+NO_PICTURES = {
+    "nothing": b"",
+    "an error page": b"<!DOCTYPE html><title>502 Bad Gateway</title>",
+    "a JPEG that is cut off": cut_off("JPEG"),
+    "a PNG that is cut off": cut_off("PNG"),
+    "a WebP that is cut off": cut_off("WEBP"),
+    "a damaged PNG": with_a_damaged_chunk(data_of(Image.new("RGB", (20, 30)))),
+    "one that claims to be absurdly large": claiming(100_000, 100_000),
+    "one that is absurdly large": data_of(Image.new("1", (4100, 4100))),
+    "a format of another kind": data_of(Image.new("RGB", (20, 30)), "TIFF"),
+    "PostScript, which Pillow hands to Ghostscript": (
+        b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 20 30\nshowpage\n%%EOF\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("data", NO_PICTURES.values(), ids=NO_PICTURES)
+def test_data_that_is_no_picture_is_an_error(data):
+    with pytest.raises(pictures.PictureError):
+        pictures.draw(data, 28, 20, CELL, real=True)
+
+
+RED_IN_CMYK = Image.new("RGB", (20, 30), RED).convert("CMYK")
+MODES = {
+    "grey": (Image.new("L", (20, 30), 90), "JPEG", {}),
+    "grey with a profile": (Image.new("L", (20, 30), 90), "JPEG", {"icc_profile": b"of grey"}),
+    "CMYK": (RED_IN_CMYK, "JPEG", {}),
+    "CMYK with a profile": (RED_IN_CMYK, "JPEG", {"icc_profile": b"of CMYK"}),
+    "a palette": (Image.new("P", (20, 30), 1), "PNG", {}),
+    "a palette with a transparent colour": (Image.new("P", (20, 30)), "GIF", {"transparency": 0}),
+    "a palette that is partly transparent": (
+        Image.new("P", (20, 30)),
+        "PNG",
+        {"transparency": bytes([128])},
+    ),
+    "transparency": (Image.new("RGBA", (20, 30), (*RED, 100)), "WEBP", {}),
+    "grey with transparency": (Image.new("LA", (20, 30), (90, 100)), "PNG", {}),
+    "black and white with a transparent colour": (
+        Image.new("1", (20, 30)),
+        "PNG",
+        {"transparency": 0},
+    ),
+    "16 bits of grey with a transparent colour": (
+        Image.new("I;16", (20, 30)),
+        "PNG",
+        {"transparency": 0},
+    ),
+}
+
+
+@pytest.mark.parametrize("real", [True, False], ids=["picture", "blocks"])
+@pytest.mark.parametrize(("picture", "format", "options"), MODES.values(), ids=MODES)
+def test_the_colour_modes_of_covers_are_drawn(picture, format, options, real):
+    drawing = pictures.draw(data_of(picture, format, **options), 2, 2, CELL, real)
+
+    assert drawing.lines
+    if real:
+        # Only the pixels: what else the original had may not fit them any more.
+        upload = sent(drawing.upload)
+        assert upload.mode == "RGB"
+        assert not {"icc_profile", "transparency"} & set(upload.info)
+
+
+def test_red_in_cmyk_stays_red():
+    drawing = pictures.draw(data_of(RED_IN_CMYK, "JPEG"), 2, 2, CELL, real=True)
+
+    assert math.dist(sent(drawing.upload).getpixel((5, 5)), RED) < 16
+
+
+def test_what_pillow_complains_about_is_not_printed():
+    """A warning would land in the middle of the interface."""
+    exif = Image.Exif()
+    exif[0x010F] = "A maker of cameras with a long name"
+    damaged = data_of(Image.new("RGB", (20, 30)), "JPEG", exif=exif.tobytes()[:20])
+    program = (
+        "import sys; from anime_cli.tui import pictures; "
+        "pictures.draw(sys.stdin.buffer.read(), 2, 2, (10, 20), True)"
+    )
+    package = str(Path(pictures.__file__).parents[2])
+    path = os.pathsep.join(filter(None, [package, os.environ.get("PYTHONPATH")]))
+
+    result = subprocess.run(
+        [sys.executable, "-c", program],
+        input=damaged,
+        capture_output=True,
+        env={**os.environ, "PYTHONPATH": path},
+        timeout=60,
+    )
+
+    assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")

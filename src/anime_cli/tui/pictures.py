@@ -14,6 +14,7 @@ import random
 import struct
 import sys
 import termios
+import warnings
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -34,8 +35,12 @@ _MARKS = (
     "\u0485\u0486\u0487\u0592\u0593\u0594\u0595\u0597\u0598\u0599\u059c\u059d\u059e\u059f\u05a0\u05a1"
     "\u05a8\u05a9\u05ab\u05ac\u05af\u05c4\u0610\u0611\u0612\u0613\u0614\u0615\u0616\u0617\u0657\u0658"
 )
-# What Pillow raises for data that is broken, cut off or absurdly large.
-_BROKEN = (OSError, SyntaxError, ValueError, Image.DecompressionBombError)
+# What covers come in. Pillow reads far more, and hands PostScript to Ghostscript.
+_FORMATS = ("JPEG", "PNG", "WEBP", "GIF")
+_LARGEST = 16_000_000  # pixels, much more than a cover has, and decoding them takes memory
+# Pillow warns on stderr about some pictures, which would land in the interface. catch_warnings()
+# cannot keep that away: draw() runs in threads, and they share the filters.
+warnings.filterwarnings("ignore", module=r"PIL\.")
 # Other programs in the same window have pictures too, so do not start where everybody does.
 _numbers = count(random.randrange(0x010000, 0xF00000))
 
@@ -74,8 +79,15 @@ def draw(data: bytes, columns: int, rows: int, cell: tuple[int, int], real: bool
     the thread of the interface. Raises PictureError.
     """
     try:
-        picture = Image.open(BytesIO(data)).convert("RGB")
-    except _BROKEN as error:
+        source = Image.open(BytesIO(data), formats=_FORMATS)
+        if source.width * source.height > _LARGEST:
+            raise ValueError("the picture is too large")
+        source.load()
+        # Only the pixels go along: a profile of grey or CMYK colours does not fit RGB ones, a
+        # transparent colour would make holes in them, and with some of these save() fails.
+        source.info.clear()
+        picture = source.convert("RGB")
+    except Exception as error:  # decoders raise all kinds of them for data that they cannot read
         raise PictureError(str(error)) from error
     width, height = cell
     scale = min(columns * width / picture.width, rows * height / picture.height)
