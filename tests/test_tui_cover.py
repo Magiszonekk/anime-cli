@@ -9,10 +9,13 @@ from io import BytesIO
 import pytest
 from fakes import FRIEREN, FRIEREN_2, on_mal
 from PIL import Image
+from rich.segment import Segment
 from test_tui_about import LONG, SYNOPSIS, after_a_moment, open_about
 from textual.screen import Screen
+from textual.strip import Strip
+from textual.widgets import Static
 from textual.widgets._toast import Toast
-from tui_fakes import picture, until, wait_for
+from tui_fakes import picture, screen_text, until, wait_for
 
 from anime_cli.mal import MalError
 from anime_cli.tui import cover, pictures
@@ -620,6 +623,47 @@ async def test_a_title_that_the_site_does_not_have_shows_its_cover(world):
         app.open_title(FRIEREN)
         await until(pilot, lambda: shown(app) == {RED}, "the cover")
         await wait_for(pilot, SYNOPSIS)
+
+
+async def test_what_lies_over_a_part_of_the_picture_leaves_every_character_whole(
+    world, monkeypatch
+):
+    draw = pictures.draw
+
+    def by_characters(*args):
+        """A segment for every character: in a longer one, Rich can cut off its marks."""
+        drawing = draw(*args)
+        lines = tuple(
+            Strip(
+                [
+                    Segment(segment.text[at : at + 3], segment.style)
+                    for segment in line
+                    for at in range(0, len(segment.text), 3)
+                ]
+            )
+            for line in drawing.lines
+        )
+        return replace(drawing, lines=lines)
+
+    monkeypatch.setattr(pictures, "draw", by_characters)
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: numbers(app), "the cover")
+        over = Static("window")
+        over.styles.position, over.styles.offset = "absolute", (5, 2)
+        over.styles.width, over.styles.height = 6, 3
+        await app.screen.mount(over)
+        await until(pilot, lambda: "window" in screen_text(app), "it")
+        characters = [
+            segment.text
+            for strip in app.screen._compositor.render_strips()
+            for segment in strip
+            if "\U0010eeee" in segment.text
+        ]
+        assert len(characters) == 17 * 12 - 6 * 3
+        assert {len(character) for character in characters} == {3}  # with its two marks
 
 
 async def test_quitting_does_not_wait_for_a_cover(world):
