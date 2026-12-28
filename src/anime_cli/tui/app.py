@@ -21,6 +21,7 @@ The keys x, a, q and ? work on every screen, so screens do not use them. Give yo
 description, also those with show=False: the view under ? only lists keys that have one.
 """
 
+import os
 import signal
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -42,7 +43,7 @@ from anime_cli.history import History
 from anime_cli.models import Anime, Audio
 from anime_cli.providers import Provider, default_provider
 from anime_cli.text import printable
-from anime_cli.tui import background
+from anime_cli.tui import background, pictures
 from anime_cli.tui.account import AccountScreen
 from anime_cli.tui.backend import Access, Backend, explain
 from anime_cli.tui.home import HomeScreen
@@ -447,6 +448,10 @@ def run(history: History) -> int:
     kept quiet, and ending the program does not wait for it.
     """
     background.leave_behind()
+    # ssh passes TERM on, but not COLORTERM, and without it Textual makes do with 256 colours. That
+    # spoils the theme, and no real picture can be shown: its number is said with a colour.
+    if pictures.supported(os.environ):
+        os.environ.setdefault("COLORTERM", "truecolor")
     # The backend closes the provider, and not under a request that is still running.
     app = AnimeApp(history, default_provider())
     with _ended_by_signals(app):

@@ -1051,6 +1051,7 @@ def ending(monkeypatch):
             super().__init__(history, provider)
             seen["app"] = self
 
+    monkeypatch.setenv("TERM", "xterm-256color")  # run() looks at it, wherever the tests are run
     monkeypatch.setattr(tui, "default_provider", Provider)
     monkeypatch.setattr(tui, "AnimeApp", App)
     monkeypatch.setattr(background, "leave_behind", lambda: seen.setdefault("left behind", True))
@@ -1097,6 +1098,52 @@ def test_run_closes_the_player_and_the_backend_which_closes_the_provider(ending,
     assert (app.playback.closed, app.backend.closed) == (1, 1)
     assert "provider closed" not in ending
     assert ending["left behind"]
+
+
+def unset(monkeypatch, name):
+    """Take a variable away, also one that run() sets afterwards is gone when the test is over."""
+    monkeypatch.setenv(name, "")
+    monkeypatch.delenv(name)
+
+
+@pytest.mark.parametrize(
+    ("term", "before", "after", "colours"),
+    [
+        ("xterm-kitty", None, "truecolor", "truecolor"),  # over ssh, which passes only TERM on
+        ("xterm-ghostty", None, "truecolor", "truecolor"),
+        ("xterm-kitty", "24bit", "24bit", "truecolor"),
+        ("xterm-kitty", "", "", "256"),  # somebody has emptied it on purpose
+        ("xterm-256color", None, None, "256"),
+        ("tmux-256color", None, None, "256"),
+    ],
+)
+def test_run_takes_kitty_and_ghostty_to_have_true_colours(
+    ending, monkeypatch, term, before, after, colours
+):
+    monkeypatch.setenv("TERM", term)
+    unset(monkeypatch, "COLORTERM")
+    if before is not None:
+        monkeypatch.setenv("COLORTERM", before)
+    unset(monkeypatch, "NO_COLOR")
+    drive(monkeypatch, tui.AnimeApp, ["q"])
+
+    assert tui.run(None) == 0
+
+    assert os.environ.get("COLORTERM") == after
+    assert ending["app"].console.color_system == colours  # it was set before the app was made
+    assert not ending["app"].no_color
+
+
+def test_no_color_means_the_same_in_kitty(ending, monkeypatch):
+    monkeypatch.setenv("TERM", "xterm-kitty")
+    unset(monkeypatch, "COLORTERM")
+    monkeypatch.setenv("NO_COLOR", "1")
+    drive(monkeypatch, tui.AnimeApp, ["q"])
+
+    assert tui.run(None) == 0
+
+    assert ending["app"].no_color
+    assert os.environ["NO_COLOR"] == "1"
 
 
 def test_run_puts_the_signal_handlers_back_and_leaves_no_alarm(ending, monkeypatch):
