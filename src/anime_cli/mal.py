@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
+from functools import lru_cache
 from typing import Any, Self
 
 import httpx
@@ -82,6 +83,7 @@ class MalTitle:
     end_date: str | None
     score: float | None  # the average of all users
     listed: ListStatus | None = None  # only known in the user's own list
+    cover: str | None = None  # the address of its picture, for Covers.load()
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +100,38 @@ def season_at(day: date, offset: int = 0) -> tuple[int, str]:
     """Return the season that ``day`` is in, or the one ``offset`` seasons later."""
     year, index = divmod(day.year * 4 + (day.month - 1) // 3 + offset, 4)
     return year, SEASONS[index]
+
+
+class Covers:
+    """The pictures of titles. They are public, so neither the Client ID nor the login is sent."""
+
+    def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
+        self._client = httpx.Client(
+            transport=transport,
+            headers={"User-Agent": USER_AGENT},
+            # Their host has several addresses, and in some networks the first ones never answer.
+            # So each gets little time, and a connection that works stays open for the next cover.
+            timeout=httpx.Timeout(TIMEOUT, connect=1),
+            limits=httpx.Limits(keepalive_expiry=60),
+        )
+        self._load = lru_cache(maxsize=60)(self._download)  # about 120 KB each, errors are not kept
+
+    def load(self, address: str) -> bytes:
+        """Return a picture. Blocks, unless it is one of the latest. Raises MalError."""
+        return self._load(address)
+
+    def close(self) -> None:
+        self._client.close()
+
+    def _download(self, address: str) -> bytes:
+        try:
+            response = self._client.get(address)
+        except (httpx.HTTPError, httpx.InvalidURL) as error:
+            reason = str(error) or type(error).__name__
+            raise MalError(f"Could not load the cover: {reason}.") from error
+        if response.status_code != 200:
+            raise MalError(f"Could not load the cover (HTTP {response.status_code}).")
+        return response.content
 
 
 class MyAnimeList:
@@ -281,7 +315,16 @@ def _title(node: dict[str, Any], listed: ListStatus | None = None) -> MalTitle:
         end_date=_optional(node.get("end_date"), _text),
         score=_optional(node.get("mean"), float),
         listed=listed,
+        cover=_cover(node.get("main_picture")),  # comes without being asked for
     )
+
+
+def _cover(picture: object) -> str | None:
+    """Return the address of a picture. An odd one is no reason to leave the title out."""
+    if not isinstance(picture, dict):
+        return None
+    address = picture.get("large") or picture.get("medium")
+    return address if isinstance(address, str) and address.startswith("https://") else None
 
 
 def _names(entries: list[dict[str, Any]] | None) -> tuple[str, ...]:

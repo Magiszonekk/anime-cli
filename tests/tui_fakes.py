@@ -1,8 +1,10 @@
 """The real interface over stand-ins for the network and mpv, for the tests of its screens."""
 
 import time
+from io import BytesIO
 
-from fakes import FakeMal, FakePlayer, FakeSite, Today
+from fakes import FakeCovers, FakeMal, FakePlayer, FakeSite, Today
+from PIL import Image
 
 from anime_cli import player
 from anime_cli.history import History
@@ -22,6 +24,7 @@ class World:
     def __init__(self, monkeypatch):
         self.client_id = "id"  # None when the user has not entered one yet
         self.mal = FakeMal()
+        self.covers = FakeCovers()
         self.site = FakeSite()
         self.viewer = FakePlayer()
         self.viewer.holds = True  # episodes play until the test or the program ends them
@@ -30,6 +33,8 @@ class World:
         monkeypatch.setattr(backend, "load_client_id", lambda: self.client_id)
         monkeypatch.setattr(backend, "open_account", self.mal.open_account)
         monkeypatch.setattr(backend, "MyAnimeList", lambda client_id: self.mal)
+        monkeypatch.setattr(backend, "Covers", lambda: self.covers)
+        monkeypatch.setenv("TERM", "xterm-256color")  # wherever the tests are run
         monkeypatch.setattr(backend, "date", Today)
         monkeypatch.setattr(player, "play", self.viewer.play)
         monkeypatch.setattr(AnimeApp, "NOTIFICATION_TIMEOUT", 60.0)  # none runs out mid-test
@@ -44,11 +49,19 @@ class World:
 
     def close(self):
         self.mal.responds.set()
+        self.covers.responds.set()
         self.site.responds.set()
         if self.app is not None:
             self.app.playback.close()
             self.app.backend.close()
         self.history.close()
+
+
+def picture(colour="red", size=(425, 600)):
+    """The data of a cover in one colour, for ``world.covers.pictures``."""
+    data = BytesIO()
+    Image.new("RGB", size, colour).save(data, "PNG")
+    return data.getvalue()
 
 
 async def until(pilot, condition, what="it"):

@@ -7,7 +7,7 @@ import time
 from dataclasses import replace
 from datetime import date
 
-from anime_cli.mal import Airing, Details, ListState, ListStatus, LoginRequired, MalTitle
+from anime_cli.mal import Airing, Details, ListState, ListStatus, LoginRequired, MalError, MalTitle
 from anime_cli.models import Anime, Audio, Episode, Stream
 from anime_cli.player import Ending
 from anime_cli.providers import NotFound, Provider
@@ -246,6 +246,26 @@ class FakeMenu:
         if answer is None:
             return None
         return next(index for index, label in enumerate(labels) if answer in label)
+
+
+class FakeCovers:
+    """Stands in for mal.Covers."""
+
+    def __init__(self):
+        self.pictures = {}  # by address, see on_mal(cover=...). All others cannot be loaded
+        self.asked = []
+        self.responds = threading.Event()  # while it is cleared, all requests wait
+        self.responds.set()
+
+    def load(self, address):
+        self.asked.append(address)
+        self.responds.wait(20)
+        if address not in self.pictures:
+            raise MalError("Could not load the cover (HTTP 404).")
+        return self.pictures[address]
+
+    def close(self):
+        pass
 
 
 class FakeMal:

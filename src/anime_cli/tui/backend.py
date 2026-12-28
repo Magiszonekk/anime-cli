@@ -13,6 +13,7 @@ from anime_cli.history import Entry, History, HistoryError, Progress
 from anime_cli.library import Title, combine, find_new_episodes
 from anime_cli.login import open_account, saved_login
 from anime_cli.mal import (
+    Covers,
     Details,
     InvalidClientId,
     ListStatus,
@@ -170,6 +171,7 @@ class Backend:
         )
         self._seasons: dict[tuple[int, str], list[MalTitle]] = {}
         self._details: dict[int, Details] = {}
+        self._covers = Covers()
         self._replaced: list[_Connection] = []  # closed at the end, requests can still use them
         # One item for each call that is using the network. Appending is atomic, += 1 is not.
         self._running: list[None] = []
@@ -278,6 +280,11 @@ class Backend:
                 self._details[anime.mal_id] = mal.details(anime.mal_id)
         return self._details[anime.mal_id]
 
+    def cover(self, address: str) -> bytes:
+        """Return the picture that MalTitle.cover leads to. Blocks, unless it was shown lately."""
+        with self._working():
+            return self._covers.load(address)
+
     def open(self, anime: Anime, audio: Audio, max_height: int | None = None) -> Session:
         """Find a title on the video site and load its episodes. Blocks."""
         with self._working():
@@ -298,6 +305,7 @@ class Backend:
                 return
             for connection in self._replaced:
                 connection.close()
+            self._covers.close()
             self._provider.close()
 
     @contextmanager
