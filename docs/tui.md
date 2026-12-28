@@ -78,6 +78,32 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 - W wąskim oknie opis nie mieści się obok odcinków. Wtedy `i` pokazuje go zamiast nich.
 - Tytuł bez odcinków, na przykład przed premierą, od razu pokazuje opis i datę premiery.
 
+## Okładki
+
+```
+│ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄  Frieren: Beyond
+│ ██████████████  Journey's End
+│ ██████████████  TV, 2023, 28 ep.,
+│ ██████████████  score 9.24
+│ ██████████████  Adventure, Drama
+│ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀  Studio: Madhouse
+│
+│ During their decade-long quest to
+│ defeat the Demon King, the members...
+```
+
+Okładka jest wszędzie tam, gdzie opis tytułu: obok list od 110 kolumn, na ekranie tytułu, a w wąskim
+oknie pod `i`. Stoi po lewej od nazwy i faktów, a opis jest pod nimi i przewija się razem z nią.
+
+- Miejsce na okładkę ma połowę wysokości okna, najwyżej 20 wierszy, i proporcje 5:7. Obraz mieści się w
+  nim cały, bez przycinania i zniekształceń.
+- Miejsce jest zajęte od razu, więc tekst nie skacze, gdy obraz przyjdzie. Gdy tytuł nie ma okładki albo
+  nie da się jej wczytać, tekst zajmuje całą szerokość. Komunikatu nie ma, to tylko ozdoba.
+- Obraz pobiera się tak jak opis, gdy kursor postoi na tytule 0,3 s. Do tego czasu miejsce jest puste.
+  Okładki innego tytułu nie widać tam nigdy.
+- kitty i Ghostty pokazują prawdziwy obraz, pozostałe terminale kolorowe bloki, dwa piksele na znak.
+- Okładki zostają tylko w pamięci, ostatnie 60. Kończąc, program każe terminalowi zapomnieć obrazy.
+
 ## Odtwarzanie
 
 - mpv ma swoje okno, a na dole każdego ekranu jest pasek z postępem.
@@ -164,6 +190,8 @@ Wszystkie leżą w `src/anime_cli/tui/`.
 | `playback.py` | odtwarzanie w tle i pasek z postępem |
 | `settings.py` | zapamiętany motyw i jakość |
 | `about.py` | opis tytułu, obok listy albo zamiast niej |
+| `cover.py` | okładka w opisie: miejsce, wczytywanie, wymiana |
+| `pictures.py` | obraz jako znaki terminala, przez protokół kitty albo z bloków |
 | `home.py`, `title.py`, `account.py` | ekrany |
 
 Opisy tytułów wspólne z komendami leżą w `src/anime_cli/describe.py`.

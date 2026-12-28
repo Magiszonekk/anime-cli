@@ -4,7 +4,7 @@ Oglądanie anime z terminala: wyszukiwanie, odtwarzanie w mpv, powrót do przerw
 odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI korzystają
 z tego samego rdzenia.
 
-Stan: decyzje D1–D5 zatwierdzone 2026-12-26. Etapy 1–3 gotowe, wersja 0.3.0. Zostało pierwsze
+Stan: decyzje D1–D5 zatwierdzone 2026-12-26, D6 2026-12-28. Etapy 1–3 gotowe, wersja 0.3.0. Zostało pierwsze
 logowanie na prawdziwe konto MAL.
 
 ## Decyzje
@@ -59,6 +59,22 @@ Odrzucone:
 Umowa API MAL zabrania udostępniania Client ID innym osobom, więc nie może on leżeć w
 publicznym repo ani w paczce. Program pyta o niego przy pierwszym użyciu i zapisuje go w
 katalogu konfiguracji użytkownika.
+
+### D6. Okładki przez protokół kitty, w innych terminalach bloki
+
+Terminal dostaje obraz raz, pod numerem. Miejsce wskazują zwykłe znaki w kolorze tego numeru
+(„Unicode placeholders” z protokołu graficznego kitty). Dla Textuala to tekst, więc przewijanie i okna na
+wierzchu działają same. W próbie z 2026-12-28 działało to w kitty 0.51 i Ghostty 1.4. Pozostałe terminale
+dostają kolorowe bloki. Obraz skaluje Pillow, które jest w oficjalnym repozytorium Archa.
+
+Adres okładki przychodzi z API MAL razem z tytułem. Pokazujemy ją w całości i nie zapisujemy na dysku.
+Pobieranie nie wysyła Client ID ani logowania.
+
+Odrzucone:
+
+- biblioteka textual-image: jest tylko w AUR,
+- sixel i obraz umieszczany współrzędnymi (foot, WezTerm, Konsole): Textual nie wie o takim obrazie, więc
+  program musiałby sam go czyścić przy przewijaniu i pod oknami.
 
 ## Dane
 
