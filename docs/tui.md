@@ -101,7 +101,8 @@ adresu.
 
 Konto można też zmienić komendą w drugim terminalu. Otwarty program sprawdza zapisane logowanie
 przed każdym zapytaniem, więc nic nie trafia już na poprzednie konto. Nową listę wczytuje `r` albo
-otwarcie okna konta.
+otwarcie okna konta. Odcinek obejrzany po wylogowaniu czeka na komputerze, a po zalogowaniu w drugim
+terminalu wysyła go `r`.
 
 ## Klawisze
 

@@ -29,9 +29,10 @@ pipx install git+https://github.com/Magiszonekk/anime-cli
 If the shell cannot find `anime` afterwards, run `pipx ensurepath` and open a new terminal.
 To update, run `pipx reinstall anime-cli`.
 
-Elsewhere you need Python 3.12 or newer, [mpv](https://mpv.io),
-[fzf](https://github.com/junegunn/fzf) and [pipx](https://pipx.pypa.io), but only Arch has been
-tested. The `anime-cli` package on PyPI is a different project.
+On Ubuntu 24.04 the first line is `sudo apt install git mpv fzf pipx`. Other systems need Python 3.12
+or newer, [mpv](https://mpv.io), [fzf](https://github.com/junegunn/fzf) and
+[pipx](https://pipx.pypa.io), but have not been tested. The `anime-cli` package on PyPI is a
+different project.
 
 ## Usage
 

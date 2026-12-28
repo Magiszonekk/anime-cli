@@ -171,17 +171,18 @@ konto właściciela.
 Przed wydaniem kod przeszedł niezależny przegląd, a program próbę z samym README w ręku. Znalezione
 błędy są poprawione i mają testy.
 
-Sprawdzone w kontenerze z Archem (mpv 0.42), z prawdziwą stroną wideo, prawdziwymi sezonami i opisami
-z MAL i podstawionym kontem:
+Sprawdzone w kontenerach z Archem (mpv 0.42) i Ubuntu 24.04 (mpv 0.37), z prawdziwą stroną wideo,
+prawdziwymi sezonami i opisami z MAL i podstawionym kontem:
 
-- program startuje w 0,5 s, wyszukiwanie trwa 0,2 s, a obraz rusza po około 1,5 s,
+- program startuje w 0,5 s, wyszukiwanie trwa 0,2 s, a obraz rusza po 1,5–2,2 s,
 - naraz działa najwyżej jeden odtwarzacz, także przy szybkiej zmianie odcinków, a po wyjściu żaden,
 - skok za koniec odcinka, na pauzie i w trakcie grania, niczego nie zalicza,
 - zamknięte okno terminala zapisuje dokładną pozycję, także na pauzie,
+- gdy konto zmienia się w drugim terminalu, każde dostaje tylko swoje odcinki,
 - bez połączenia z MAL widać lokalną historię i powód,
 - aktualizacja z 0.2.0 zachowuje historię, logowanie i odcinek, który czekał na wysłanie.
 
-Niesprawdzone: prawdziwe konto MAL, obraz i dźwięk na zwykłym pulpicie, systemy inne niż Arch.
+Niesprawdzone: prawdziwe konto MAL, obraz i dźwięk na zwykłym pulpicie, inne systemy.
 
 Znane ograniczenia:
 
