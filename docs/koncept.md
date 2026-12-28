@@ -4,7 +4,7 @@ Oglądanie anime z terminala: wyszukiwanie, odtwarzanie w mpv, powrót do przerw
 odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI korzystają
 z tego samego rdzenia.
 
-Stan: decyzje D1–D5 zatwierdzone 2026-12-26, D6–D8 2026-12-28. Etapy 1–3 i okładki gotowe (0.4.0), D7 i
+Stan: decyzje D1–D5 zatwierdzone 2026-12-26, D6–D8 2026-12-28. Etapy 1–3 i okładki wydane (0.4.0), D7 i
 D8 są zaplanowane. Zostało pierwsze logowanie na prawdziwe konto MAL.
 
 ## Decyzje
@@ -268,3 +268,4 @@ Znane ograniczenia:
   dla kitty.
 - 2026-12-28: zatwierdzone D7 (źródło jako dodatek) i D8 (tagi), w tej kolejności, po okładkach. Tytułów
   dla dorosłych właściciel nie chce domyślnie ukrywać.
+- 2026-12-28: właściciel zgodził się na publikację 0.4.0.
