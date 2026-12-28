@@ -613,6 +613,15 @@ async def test_the_picture_follows_a_window_that_changed_under_another_screen(wo
         await until(pilot, lambda: drawn(app) == (28, 20), "the cover")
 
 
+async def test_a_title_that_the_site_does_not_have_shows_its_cover(world):
+    app = world.start()
+    world.site.titles = []  # so there are no episodes, and the description takes their place
+    async with app.run_test(size=(80, 24)) as pilot:
+        app.open_title(FRIEREN)
+        await until(pilot, lambda: shown(app) == {RED}, "the cover")
+        await wait_for(pilot, SYNOPSIS)
+
+
 async def test_quitting_does_not_wait_for_a_cover(world):
     world.covers.responds.clear()
     app = world.start()

@@ -142,9 +142,9 @@ class Cover(Widget):
         self.follow()
 
     def render_line(self, y: int) -> Strip:
-        width, style = self.size.width, self.rich_style
+        width, style = self.outer_size.width, self.rich_style
         # In a place of another size it would be cut off: rather nothing until the new one.
-        fits = self._drawn is not None and self._drawn[1] == self.size
+        fits = self._drawn is not None and self._drawn[1] == self.outer_size
         lines = self._drawing.lines if self._drawing and fits else ()
         if y >= len(lines):
             return Strip.blank(width, style)
@@ -195,7 +195,7 @@ class Cover(Widget):
     def _drop(self) -> None:
         """Take the picture off the screen, and then out of the terminal."""
         if self._drawing is None or not self.is_attached:
-            return  # if it is not, its screen goes: on_unmount() or the end of the app see to it
+            return  # a screen that is closing: on_unmount() or the end of the app see to it
         number, self._drawing, self._drawn = self._drawing.number, None, None
         self.refresh()
         # The screen hears of a refresh only once the widget is idle. Until then it could paint a
