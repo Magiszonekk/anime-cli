@@ -1,13 +1,16 @@
 """Pictures as the characters of a terminal, and what is sent to it beside them."""
 
 import base64
+import fcntl
 import math
 import os
+import pty
 import random
 import re
 import struct
 import subprocess
 import sys
+import termios
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -341,3 +344,62 @@ def test_what_pillow_complains_about_is_not_printed():
     )
 
     assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
+
+
+@pytest.mark.parametrize(
+    ("environ", "real"),
+    [
+        ({"TERM": "xterm-kitty"}, True),
+        ({"TERM": "xterm-ghostty"}, True),
+        # tmux in kitty hands the variables of kitty on, but not the pictures
+        ({"TERM": "tmux-256color", "KITTY_WINDOW_ID": "1", "KITTY_PID": "2"}, False),
+        ({"TERM": "screen-256color", "TERM_PROGRAM": "ghostty"}, False),
+        ({"TERM": "xterm-256color", "COLORTERM": "truecolor"}, False),
+        ({"TERM": "alacritty"}, False),
+        ({}, False),
+    ],
+)
+def test_real_pictures_go_by_term_alone(environ, real):
+    assert pictures.supported(environ) is real
+
+
+@pytest.fixture
+def resize(monkeypatch):
+    """Put a pseudo-terminal in the place of the program's. Returns what sets its size."""
+    ours, theirs = pty.openpty()
+    with open(theirs, "w") as stream:
+        monkeypatch.setattr(sys, "__stderr__", stream)
+
+        def set_size(rows, columns, width, height):
+            size = struct.pack("4H", rows, columns, width, height)
+            fcntl.ioctl(theirs, termios.TIOCSWINSZ, size)
+
+        yield set_size
+    os.close(ours)
+
+
+@pytest.mark.parametrize(
+    ("window", "cell"),
+    [
+        ((24, 80, 640, 384), (8, 16)),
+        ((46, 148, 1480, 874), (10, 19)),
+        ((24, 80, 1125, 675), (14, 28)),  # with pixels to spare
+        ((24, 80, 0, 0), (10, 20)),  # the terminal does not say
+        ((0, 0, 0, 0), (10, 20)),
+        ((24, 80, 40, 12), (10, 20)),  # nor can it be less than a pixel each
+    ],
+)
+def test_the_size_of_a_character_is_asked_from_the_terminal(resize, window, cell):
+    resize(*window)
+
+    assert pictures.cell_size() == cell
+
+
+@pytest.mark.parametrize("stream", ["nothing", "a file", "closed"])
+def test_without_a_terminal_the_size_of_a_character_is_a_guess(stream, tmp_path, monkeypatch):
+    with open(tmp_path / "output", "w") as file:
+        if stream == "closed":
+            file.close()
+        monkeypatch.setattr(sys, "__stderr__", None if stream == "nothing" else file)
+
+        assert pictures.cell_size() == (10, 20)
