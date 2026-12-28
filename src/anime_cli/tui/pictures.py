@@ -106,10 +106,10 @@ def _real(picture: Image.Image, columns: int, rows: int, cell: tuple[int, int]) 
         for index, part in enumerate(parts)
     )
     style = Style(color=Color.from_rgb(*number.to_bytes(3, "big")))
+    # A segment for every character: Textual cuts lines where something covers a part of them,
+    # and in a longer segment Rich can cut between a placeholder and its marks.
     lines = (
-        Strip(
-            [Segment("".join(f"{_PLACEHOLDER}{row}{column}" for column in _MARKS[:columns]), style)]
-        )
+        Strip([Segment(f"{_PLACEHOLDER}{row}{column}", style) for column in _MARKS[:columns]])
         for row in _MARKS[:rows]
     )
     return Drawing(tuple(lines), upload, number)

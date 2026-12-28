@@ -1,0 +1,150 @@
+"""Pictures as the characters of a terminal, and what is sent to it beside them."""
+
+import base64
+import random
+import re
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+
+from PIL import Image
+
+from anime_cli.tui import pictures
+
+CELL = (10, 20)  # pixels of a character
+PLACEHOLDER = "\U0010eeee"
+# The marks that the protocol lists for 0, 1, 2 and so on, as far as a cover needs them.
+MARKS = [
+    chr(code)
+    for first, last in [
+        (0x0305, 0x0305),
+        (0x030D, 0x030E),
+        (0x0310, 0x0310),
+        (0x0312, 0x0312),
+        (0x033D, 0x033F),
+        (0x0346, 0x0346),
+        (0x034A, 0x034C),
+        (0x0350, 0x0352),
+        (0x0357, 0x0357),
+        (0x035B, 0x035B),
+        (0x0363, 0x036F),
+        (0x0483, 0x0484),
+    ]
+    for code in range(first, last + 1)
+]
+
+
+def data_of(picture, format="PNG", **options):
+    data = BytesIO()
+    picture.save(data, format, **options)
+    return data.getvalue()
+
+
+def cover(size=(425, 600)):
+    """A picture that does not compress, so that its upload has many parts."""
+    pixels = random.Random(1).randbytes(size[0] * size[1] * 3)
+    return data_of(Image.frombytes("RGB", size, pixels))
+
+
+def codes(upload):
+    """The keys and the payload of each escape code of an upload."""
+    found = re.findall(r"\x1b_G([^;\x1b]*);([^\x1b]*)\x1b\\", upload)
+    assert "".join(f"\x1b_G{keys};{payload}\x1b\\" for keys, payload in found) == upload
+    return [(dict(key.split("=") for key in keys.split(",")), payload) for keys, payload in found]
+
+
+def sent(upload):
+    """The picture that the terminal gets."""
+    data = "".join(payload for _, payload in codes(upload))
+    return Image.open(BytesIO(base64.b64decode(data, validate=True)))
+
+
+def text(line):
+    return "".join(segment.text for segment in line)
+
+
+def test_the_first_part_of_an_upload_says_what_it_is():
+    drawing = pictures.draw(cover(), 28, 20, CELL, real=True)
+
+    (first, _), *others = codes(drawing.upload)
+
+    assert first == {
+        "a": "T",  # send it and place it
+        "U": "1",  # where the placeholders are
+        "q": "2",  # without an answer, which would arrive among the keys
+        "f": "100",  # PNG
+        "i": str(drawing.number),
+        "c": "28",
+        "r": "20",
+        "m": "1",
+    }
+    assert len(others) > 2
+    assert [keys for keys, _ in others] == [{"m": "1"}] * (len(others) - 1) + [{"m": "0"}]
+
+
+def test_a_part_holds_4096_characters_at_most():
+    drawing = pictures.draw(cover(), 28, 20, CELL, real=True)
+
+    *full, last = [payload for _, payload in codes(drawing.upload)]
+
+    assert {len(payload) for payload in full} == {4096}
+    assert 0 < len(last) <= 4096 and len(last) % 4 == 0
+
+
+def test_a_picture_that_fits_into_one_part_is_the_last_one_at_once():
+    drawing = pictures.draw(data_of(Image.new("RGB", (425, 600), "red")), 14, 10, CELL, real=True)
+
+    [(keys, _)] = codes(drawing.upload)
+
+    assert (keys["a"], keys["m"]) == ("T", "0")
+
+
+def test_the_picture_is_sent_in_the_size_of_its_place():
+    drawing = pictures.draw(cover(), 28, 20, CELL, real=True)
+
+    picture = sent(drawing.upload)
+
+    assert (picture.format, picture.size) == ("PNG", (280, 400))
+
+
+def test_a_small_picture_is_left_to_the_terminal_to_enlarge():
+    drawing = pictures.draw(cover((85, 120)), 28, 20, CELL, real=True)
+
+    assert sent(drawing.upload).size == (85, 120)
+    assert (len(drawing.lines), drawing.lines[0].cell_length) == (20, 28)
+
+
+def test_the_lines_say_which_picture_goes_where():
+    drawing = pictures.draw(cover(), 28, 20, CELL, real=True)
+
+    assert len(drawing.lines) == 20
+    for row, line in enumerate(drawing.lines):
+        assert line.cell_length == 28
+        assert text(line) == "".join(PLACEHOLDER + MARKS[row] + MARKS[col] for col in range(28))
+        # The colour of a placeholder is the number of its picture.
+        colours = {segment.style.color.triplet for segment in line}
+        assert [int.from_bytes(colour) for colour in colours] == [drawing.number]
+
+
+def test_a_line_that_is_cut_keeps_every_character_whole():
+    """Textual cuts lines where something covers a part of them."""
+    line = pictures.draw(cover(), 28, 20, CELL, real=True).lines[3]
+    cells = [PLACEHOLDER + MARKS[3] + MARKS[column] for column in range(28)]
+
+    for start in range(28):
+        for end in range(start + 1, 29):
+            assert text(line.crop(start, end)) == "".join(cells[start:end]), (start, end)
+    for cut in range(1, 28):
+        left, right = line.divide([cut, 28])
+        assert (text(left), text(right)) == ("".join(cells[:cut]), "".join(cells[cut:])), cut
+
+
+def test_two_drawings_never_have_the_same_number():
+    data = data_of(Image.new("RGB", (10, 14)))
+    with ThreadPoolExecutor(8) as threads:
+        drawings = list(threads.map(lambda _: pictures.draw(data, 2, 2, CELL, True), range(200)))
+
+    assert len({drawing.number for drawing in drawings}) == 200
+
+
+def test_the_terminal_is_told_to_forget_a_picture_without_answering():
+    assert pictures.removal(70000) == "\x1b_Ga=d,d=I,i=70000,q=2\x1b\\"
