@@ -93,8 +93,9 @@ class About(VerticalScroll, can_focus=False):
 
     def on_cover_stale(self, event: Cover.Stale) -> None:
         event.stop()
-        self._stop_waiting()  # only the last of several sizes needs a picture
-        self._ask_soon()
+        if self._cover.missing:  # else the running timer is for the description, let it be
+            self._stop_waiting()  # of several sizes in a row, only the last needs a picture
+            self._ask_soon()
 
     def show(self, title: Anime | MalTitle | Details | None) -> None:
         """Describe another title, None for nothing. Can be called for every move of a cursor.
@@ -110,8 +111,8 @@ class About(VerticalScroll, can_focus=False):
             self._stop_waiting()  # the moment starts over
             self.scroll_home(animate=False, immediate=True, force=True)
         if title is None:
-            self._write_beside([])
             self._cover.show(None)
+            self._write_beside([])
             self._text.update("")
         self._draw()
         self._ask_soon()
@@ -125,8 +126,8 @@ class About(VerticalScroll, can_focus=False):
         self._title = None
         self._stop_waiting()
         self.scroll_home(animate=False, immediate=True, force=True)
-        self._write_beside([])
         self._cover.show(None, coming=loading is not None and self._can_be_described(loading))
+        self._write_beside([])
         self._text.update(Content.styled(printable(text), _MUTED))
 
     def scroll_text(self, direction: int) -> None:
@@ -151,6 +152,13 @@ class About(VerticalScroll, can_focus=False):
             if studios := ", ".join(map(printable, details.studios)):
                 label = "Studios" if len(details.studios) > 1 else "Studio"
                 notes.append(f"{label}: {studios}")
+        address = title.cover if isinstance(title, MalTitle) else None
+        if address is None and details:
+            address = details.title.cover
+        # A title of the video site has its address only with the description.
+        coming = isinstance(title, Anime) and not details and not self._problem
+        # First of all, so that the picture of the title before is never beside the new name.
+        self._cover.show(address, coming=coming and self._can_be_described(anime))
         lines = [Content.styled(name, "bold")]
         lines += [Content.styled(note, _MUTED) for note in notes]
         self._write_beside([line for line in lines if line])
@@ -159,12 +167,6 @@ class About(VerticalScroll, can_focus=False):
             self._text.update(Content("\n".join(map(printable, details.synopsis.splitlines()))))
         else:
             self._text.update(Content.styled(self._why_not(anime, details), _MUTED))
-        address = title.cover if isinstance(title, MalTitle) else None
-        if address is None and details:
-            address = details.title.cover
-        # A title of the video site has its address only with the description.
-        coming = isinstance(title, Anime) and not details and not self._problem
-        self._cover.show(address, coming=coming and self._can_be_described(anime))
 
     def _write_beside(self, lines: list[Content]) -> None:
         self._beside.update(Content("\n").join(lines))
@@ -253,7 +255,7 @@ class About(VerticalScroll, can_focus=False):
     def _titles_changed(self, _: None) -> None:
         self._changes += 1
         self._problem = None  # there may be a Client ID now, or a working connection
-        self._cover.retry()
+        self._cover.retry(changed=True)
         self._catch_up()
 
     @property
@@ -265,6 +267,8 @@ class About(VerticalScroll, can_focus=False):
         # Show alone is not enough. Textual compares two layouts to find out who gets it, and
         # misses a widget if anything has asked for the new layout in between.
         shown = self._is_shown
+        if shown:
+            self._cover.follow()  # other letters can leave the place as it was
         if shown and not self._was_shown:
             self._catch_up()
         self._was_shown = shown
