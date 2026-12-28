@@ -276,12 +276,21 @@ def test_data_that_is_no_picture_is_an_error(data):
         pictures.draw(data, 28, 20, CELL, real=True)
 
 
+def profile(colours):
+    """The beginning of a colour profile, which says what kind of colours it is for."""
+    return bytes(16) + colours + bytes(108)
+
+
 RED_IN_CMYK = Image.new("RGB", (20, 30), RED).convert("CMYK")
 MODES = {
     "grey": (Image.new("L", (20, 30), 90), "JPEG", {}),
-    "grey with a profile": (Image.new("L", (20, 30), 90), "JPEG", {"icc_profile": b"of grey"}),
+    "grey with a profile": (
+        Image.new("L", (20, 30), 90),
+        "JPEG",
+        {"icc_profile": profile(b"GRAY")},
+    ),
     "CMYK": (RED_IN_CMYK, "JPEG", {}),
-    "CMYK with a profile": (RED_IN_CMYK, "JPEG", {"icc_profile": b"of CMYK"}),
+    "CMYK with a profile": (RED_IN_CMYK, "JPEG", {"icc_profile": profile(b"CMYK")}),
     "a palette": (Image.new("P", (20, 30), 1), "PNG", {}),
     "a palette with a transparent colour": (Image.new("P", (20, 30)), "GIF", {"transparency": 0}),
     "a palette that is partly transparent": (
@@ -315,6 +324,17 @@ def test_the_colour_modes_of_covers_are_drawn(picture, format, options, real):
         upload = sent(drawing.upload)
         assert upload.mode == "RGB"
         assert not {"icc_profile", "transparency"} & set(upload.info)
+
+
+@pytest.mark.parametrize("format", ["JPEG", "PNG", "WEBP"])
+def test_a_profile_of_rgb_colours_goes_along(format):
+    """kitty shows the pixels by it, without it the colours of some covers would be off."""
+    data = data_of(Image.new("RGB", (425, 600)), format, icc_profile=profile(b"RGB "))
+
+    for columns in (14, 100):  # made smaller, and sent as it is
+        drawing = pictures.draw(data, columns, 60, CELL, real=True)
+
+        assert sent(drawing.upload).info["icc_profile"] == profile(b"RGB ")
 
 
 def test_red_in_cmyk_stays_red():

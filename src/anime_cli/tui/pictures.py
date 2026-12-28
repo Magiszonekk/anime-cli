@@ -84,12 +84,15 @@ def draw(data: bytes, columns: int, rows: int, cell: tuple[int, int], real: bool
         if source.width * source.height > _LARGEST:
             raise ValueError("the picture is too large")
         source.load()
-        # Only the pixels go along: a profile of grey or CMYK colours does not fit RGB ones, a
-        # transparent colour would make holes in them, and with some of these save() fails.
+        # Only the pixels go along: a transparent colour would make holes in them, and with some
+        # of these save() fails.
+        profile = source.info.get("icc_profile")
         source.info.clear()
         picture = source.convert("RGB")
     except Exception as error:  # decoders raise all kinds of them for data that they cannot read
         raise PictureError(str(error)) from error
+    if profile and profile[16:20] == b"RGB ":  # kitty goes by it, one of grey or CMYK does not fit
+        picture.info["icc_profile"] = profile
     if real:
         columns, rows = min(columns, len(_MARKS)), min(rows, len(_MARKS))
     width, height = cell
