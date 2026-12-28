@@ -1,5 +1,7 @@
 """MyAnimeList with canned answers in the shape of the real ones."""
 
+import socket
+import time
 from datetime import UTC, date, datetime
 from urllib.parse import parse_qs
 
@@ -8,7 +10,9 @@ import pytest
 
 from anime_cli.mal import (
     TITLE_FIELDS,
+    USER_AGENT,
     Airing,
+    Covers,
     InvalidClientId,
     ListState,
     ListStatus,
@@ -409,3 +413,161 @@ def test_description_that_cannot_be_read_is_an_error(fields):
 
     with pytest.raises(MalError, match="unexpected way"):
         mal.details(1)
+
+
+SIZES = {"medium": "https://example.com/1.jpg", "large": "https://example.com/1l.jpg"}
+
+
+@pytest.mark.parametrize(
+    ("picture", "cover"),
+    [
+        (SIZES, SIZES["large"]),
+        ({"medium": SIZES["medium"]}, SIZES["medium"]),
+        ({"large": SIZES["large"]}, SIZES["large"]),
+        ({"large": "", "medium": SIZES["medium"]}, SIZES["medium"]),
+        (WITHOUT, None),
+        (None, None),
+        ({}, None),
+        (SIZES["large"], None),
+        ([SIZES["large"]], None),
+        ({"large": 5}, None),
+        ({"large": [SIZES["large"]]}, None),
+        ({"large": None, "medium": None}, None),
+        ({"large": "/images/1l.jpg"}, None),
+        ({"large": "http://example.com/1l.jpg"}, None),
+    ],
+)
+def test_the_address_of_the_cover_comes_with_a_title(picture, cover):
+    mal, _ = open_mal(page(odd(main_picture=picture)))
+
+    [title] = mal.season(2026, "fall")
+
+    assert (title.anime.title, title.cover) == ("Title 1", cover)
+
+
+def test_the_cover_is_known_from_the_list_and_from_the_description():
+    mal, _ = open_mal(
+        page(odd(main_picture=SIZES)),
+        httpx.Response(200, json=odd(main_picture=SIZES)["node"]),
+    )
+
+    assert mal.my_list()[0].cover == mal.details(1).title.cover == SIZES["large"]
+
+
+def open_covers(*answers):
+    """Return Covers that get these answers, and the list of requests that they make."""
+    pending = list(answers)
+    requests = []
+
+    def answer(request):
+        requests.append(request)
+        response = pending.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    return Covers(httpx.MockTransport(answer)), requests
+
+
+def jpeg(content=b"a picture"):
+    return httpx.Response(200, content=content)
+
+
+def test_neither_client_id_nor_login_goes_with_a_request_for_a_cover():
+    covers, requests = open_covers(jpeg())
+
+    assert covers.load("https://example.com/1.jpg") == b"a picture"
+
+    [request] = requests
+    assert str(request.url) == "https://example.com/1.jpg"
+    assert set(request.headers) == {
+        "host",
+        "accept",
+        "accept-encoding",
+        "connection",
+        "user-agent",
+    }
+    assert request.headers["user-agent"] == USER_AGENT
+
+
+def test_a_cover_is_downloaded_once_while_it_is_among_the_latest():
+    covers, requests = open_covers(*[jpeg(str(number).encode()) for number in range(62)])
+
+    def load(number):
+        return covers.load(f"https://example.com/{number}.jpg")
+
+    assert [load(0), load(0)] == [b"0", b"0"]
+    assert len(requests) == 1
+    for number in range(1, 61):
+        load(number)
+    assert load(60) == b"60"
+    assert len(requests) == 61
+    assert load(0) == b"61"  # 60 others have come since
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.ConnectError("no route to host"),
+        httpx.ConnectTimeout("timed out"),
+        httpx.ReadTimeout(""),
+        httpx.RemoteProtocolError("peer closed connection"),
+        httpx.Response(204),
+        httpx.Response(302, headers={"location": "https://example.com/elsewhere.jpg"}),
+        httpx.Response(404),
+        httpx.Response(503, text="<html>Maintenance</html>"),
+    ],
+    ids=[
+        "no connection",
+        "connect timeout",
+        "read timeout",
+        "broken off",
+        "204",
+        "302",
+        "404",
+        "503",
+    ],
+)
+def test_a_cover_that_cannot_be_loaded_is_an_error_that_is_not_remembered(answer):
+    covers, requests = open_covers(answer, jpeg())
+
+    with pytest.raises(MalError, match=r"Could not load the cover.*\.$"):
+        covers.load("https://example.com/1.jpg")
+
+    assert covers.load("https://example.com/1.jpg") == b"a picture"
+    assert len(requests) == 2
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "",
+        "nothing",
+        "https://",
+        "ftp://example.com/1.jpg",
+        "https://[::1",
+        "https://example.com:port/1.jpg",
+        "https://a..example.com/1.jpg",  # no name can have an empty part
+        "https://xn--.com/1.jpg",  # nor this one
+    ],
+)
+def test_an_address_that_is_none_is_an_error(address):
+    covers = Covers(httpx.HTTPTransport())  # none of these gets as far as the network
+
+    with pytest.raises(MalError, match="Could not load the cover"):
+        covers.load(address)
+
+
+def test_a_host_that_does_not_answer_is_given_up_soon():
+    """Their host has several addresses, and in some networks the first ones never answer.
+
+    Each gets a second to connect, which is also the time of the handshake.
+    """
+    with socket.create_server(("127.0.0.1", 0)) as server:  # nobody takes its connections
+        covers = Covers(httpx.HTTPTransport())
+        began = time.monotonic()
+
+        with pytest.raises(MalError, match="Could not load the cover"):
+            covers.load(f"https://127.0.0.1:{server.getsockname()[1]}/1.jpg")
+
+        assert time.monotonic() - began < 8  # far from the 15 s that an answer gets

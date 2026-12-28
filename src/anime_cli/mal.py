@@ -126,7 +126,8 @@ class Covers:
     def _download(self, address: str) -> bytes:
         try:
             response = self._client.get(address)
-        except (httpx.HTTPError, httpx.InvalidURL) as error:
+        # UnicodeError: a host that cannot be a name, like one with an empty part, gets that far.
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as error:
             reason = str(error) or type(error).__name__
             raise MalError(f"Could not load the cover: {reason}.") from error
         if response.status_code != 200:
