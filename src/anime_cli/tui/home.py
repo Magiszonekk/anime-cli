@@ -118,10 +118,12 @@ class HomeScreen(Screen[None]):
             placeholder="Search for a title", compact=True, select_on_focus=False, id="search"
         )
         self._about = About(id="about")
+        self._tab_bar = TabBar([pane.name for pane in self._panes])
+        self._choice_bar = Choices()
 
     def compose(self) -> ComposeResult:
-        yield TabBar([pane.name for pane in self._panes])
-        yield Choices()
+        yield self._tab_bar
+        yield self._choice_bar
         with Horizontal(id="search-bar"):
             yield Static(">")
             yield self._field
@@ -142,6 +144,7 @@ class HomeScreen(Screen[None]):
     def on_mount(self) -> None:
         self.app.titles_changed.subscribe(self, self._titles_changed)
         self.app.playback.changed.subscribe(self, self._playback_changed)
+        self.watch(self, "focused", self._focus_moved, init=False)
         self._access = self.app.backend.access
         self._show_account()
         if self._list_missing():
@@ -288,7 +291,7 @@ class HomeScreen(Screen[None]):
         if pane is self._search and self._pane is not self._search:
             self._before_search = self._pane
         self._pane = pane
-        self.query_one(TabBar).active = self._panes.index(pane)
+        self._tab_bar.active = self._panes.index(pane)
         for each in self._panes:
             each.browser.display = each is pane
         self.query_one("#search-bar").display = pane is self._search
@@ -300,8 +303,12 @@ class HomeScreen(Screen[None]):
         pane.update()  # the access can have changed since the list was written
         self.refresh_bindings()
 
+    def _focus_moved(self) -> None:
+        typing = isinstance(self.focused, Input)  # also in a filter
+        self._tab_bar.keys_work = self._choice_bar.keys_work = not typing
+
     def _show_choices(self) -> None:
-        line = self.query_one(Choices)
+        line = self._choice_bar
         choices = self._pane.choices()
         line.display = choices is not None
         if choices is not None:
@@ -312,7 +319,7 @@ class HomeScreen(Screen[None]):
         return backend.access is Access.ACCOUNT and backend.user_name is None
 
     def _show_account(self) -> None:
-        self.query_one(TabBar).account = self.app.backend.user_name or ""
+        self._tab_bar.account = self.app.backend.user_name or ""
 
     def _item(self) -> Item | None:
         row = self._pane.browser.highlighted

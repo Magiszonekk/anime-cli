@@ -162,9 +162,15 @@ def cursor(app):
 
 
 def tab(app):
-    """The name above the heavy line."""
+    """The name above the heavy line, without the number before it."""
     names, line = screen_text(app).splitlines()[:2]
-    return names[line.index("━") : line.rindex("━") + 1]
+    _, name = names[line.index("━") : line.rindex("━") + 1].split()
+    return name
+
+
+def colour(widget, text):
+    """The colour of a text in the first line of a widget."""
+    return next(part.style.color for part in widget.render_line(0) if text in part.text)
 
 
 def focus(app):
@@ -223,8 +229,8 @@ def test_it_starts_the_way_the_program_runs_it(world):
 async def test_it_starts_on_unfinished_with_the_account_beside_the_tabs(world):
     on_list(world)
     async with running(world) as (_, app):
-        names = screen_text(app).splitlines()[0]
-        assert names.split() == ["Unfinished", "New", "Season", "Lists", "Search", "tester"]
+        names = " ".join(screen_text(app).splitlines()[0].split())
+        assert names == "1 Unfinished 2 New 3 Season 4 Lists 5 Search tester"
         assert (tab(app), focus(app)) == ("Unfinished", "list")
 
 
@@ -252,6 +258,39 @@ async def test_a_click_on_a_name_or_on_the_line_under_it_changes_the_tab(world, 
             column = screen_text(app).splitlines()[0].index(name)
             await pilot.click(TabBar, offset=(column + 1, line))
             assert tab(app) == name
+
+
+async def test_the_number_before_a_name_is_the_key_to_that_tab(world):
+    async with running(world) as (pilot, app):
+        shown = screen_text(app).splitlines()[0].split()
+        for key, name in zip(shown[::2], shown[1::2], strict=True):
+            await pilot.press(key)
+            assert tab(app) == name
+
+
+async def test_a_click_on_an_arrow_shows_the_neighbour(world):
+    async with running(world) as (pilot, app):
+        await pilot.press("4")
+        line = screen_text(app).splitlines()[2]
+        await pilot.click(Choices, offset=(line.index("→"), 0))
+        assert "[ Completed ]" in screen_text(app)
+        await pilot.click(Choices, offset=(line.index("←"), 0))
+        assert "[ Planned ]" in screen_text(app)
+
+
+async def test_the_bars_mark_their_keys_only_while_these_work(world):
+    async with running(world) as (pilot, app):
+        await pilot.press("4")
+        tabs, choices = app.screen.query_one(TabBar), app.screen.query_one(Choices)
+        assert colour(tabs, "2") != colour(tabs, "New")
+        assert colour(choices, "→") != colour(choices, "Dropped")
+        await pilot.press("slash")  # the filter takes what is typed now
+        assert colour(tabs, "2") == colour(tabs, "New")
+        assert colour(choices, "→") == colour(choices, "Dropped")
+        await pilot.press("escape")
+        assert colour(tabs, "2") != colour(tabs, "New")
+        await pilot.press("5")  # and here the search field does
+        assert colour(tabs, "2") == colour(tabs, "New")
 
 
 async def test_a_name_of_the_account_that_does_not_fit_is_left_out(world):

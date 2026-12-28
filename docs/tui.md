@@ -9,8 +9,8 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 ## Ekran główny
 
 ```
- Unfinished   New   Season   Lists   Search                                   tester
- ━━━━━━━━━━──────────────────────────────────────────────────────────────────────────
+ 1 Unfinished   2 New   3 Season   4 Lists   5 Search                         tester
+ ━━━━━━━━━━━━────────────────────────────────────────────────────────────────────────
    Frieren: Beyond Journey's End        12 of 28     12:34 │ One Piece
  ▌ One Piece                                1178   watched │ TV, 1999, score 8.72
    Steel Ball Run                              1   watched │ Action, Adventure, Fantasy
@@ -31,6 +31,8 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 
 - Program startuje na „Unfinished”. Najpierw widać lokalną historię, po chwili dochodzi lista z
   MAL.
+- Przed nazwą zakładki stoi jej klawisz, a na końcach wiersza z sezonami i listami strzałki. Mają
+  główny kolor motywu. Gdy fokus ma pole, tracą go, bo cyfra zostałaby wpisana.
 - `enter` otwiera ekran tytułu, a `p` od razu włącza następny odcinek.
 - Tytuł przed premierą ma na liście datę premiery. Też można go otworzyć, żeby przeczytać opis.
 - „Season” i „Lists” mają pod zakładkami drugi wiersz: sąsiednie sezony albo trzy listy. Zmienia
@@ -48,9 +50,9 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 - Tytuł, który właśnie gra, ma na liście słowo „playing”.
 
 ```
- Unfinished   New   Season   Lists   Search                                   tester
- ─────────────────━━━━━━━━──────────────────────────────────────────────────────────
-   Summer 2026   [ Fall 2026 ]   Winter 2027
+ 1 Unfinished   2 New   3 Season   4 Lists   5 Search                         tester
+ ───────────────────────━━━━━━━━─────────────────────────────────────────────────────
+ ←   Summer 2026   [ Fall 2026 ]   Winter 2027   →
  ▌ The Apothecary Diaries Season 3          TV   12 ep.            8.40
    Blue Box Season 2                        TV   12 ep.   airing   8.29
 ```

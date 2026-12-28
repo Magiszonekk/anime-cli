@@ -4,8 +4,8 @@ Watch anime from the terminal, pick up exactly where you stopped and keep your M
 date. There is a full-screen interface, and plain commands next to it.
 
 ```
- Unfinished   New   Season   Lists   Search                              tester
-─━━━━━━━━━━─────────────────────────────────────────────────────────────────────
+ 1 Unfinished   2 New   3 Season   4 Lists   5 Search                    tester
+─━━━━━━━━━━━━───────────────────────────────────────────────────────────────────
  ▌ Frieren: Beyond Journey’s End                            1 of 28   playing
    One Piece                                                   1178   watched
    Steel Ball Run: JoJo's Bizarre Adventure                       1   watched
