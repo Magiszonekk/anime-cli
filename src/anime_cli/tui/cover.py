@@ -13,7 +13,7 @@ from weakref import WeakKeyDictionary
 
 from textual.geometry import Size
 from textual.message import Message
-from textual.messages import ExitApp
+from textual.messages import ExitApp, Update
 from textual.strip import Strip
 from textual.widget import Widget
 
@@ -79,8 +79,9 @@ class Cover(Widget):
         self.app.app_resume_signal.subscribe(self, self._resumed)
 
     def on_unmount(self) -> None:
-        if self._drawing and self._drawing.number is not None:  # its screen has been closed
-            self.app.call_after_refresh(_forget, self.app, self._drawing.number)
+        drawing, self._drawing = self._drawing, None
+        if drawing and drawing.number is not None:  # its screen has been closed
+            self.app.call_after_refresh(_forget, self.app, drawing.number)
 
     def show(self, address: str | None, coming: bool = False) -> None:
         """Make room for the cover at ``address``, or with ``coming`` for one not yet known.
@@ -198,8 +199,12 @@ class Cover(Widget):
             return
         number, self._drawing, self._drawn = self._drawing.number, None, None
         self.refresh()
+        # The screen hears of this only when the widget is idle. Until then it could paint a new
+        # name beside the old picture, or run the removal before its lines are gone. So tell it now.
+        screen = self.screen
+        screen.post_message(Update(self))
         if number is not None:
-            self.call_after_refresh(_forget, self.app, number)
+            screen.call_after_refresh(_forget, self.app, number)
 
     def _resumed(self, _: object) -> None:
         # After ctrl+z the terminal may have lost the picture, and it looks for one only in text

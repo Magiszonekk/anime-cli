@@ -1,5 +1,6 @@
 """The cover in the description of a title, over the real app and backend and stand-ins."""
 
+import re
 import threading
 from dataclasses import replace
 
@@ -35,6 +36,61 @@ def characters(monkeypatch):
 def two_covers(world):
     world.mal.titles = [FIRST, SECOND]
     world.covers.pictures = {COVER: picture("red"), COVER_2: picture("blue")}
+
+
+def kitty(world, monkeypatch):
+    """Make the app run as in kitty, which shows real pictures."""
+    monkeypatch.setenv("TERM", "xterm-kitty")
+    monkeypatch.setenv("COLORTERM", "truecolor")
+    return world.start()
+
+
+class Terminal:
+    """What reaches the terminal of an app: the pictures, and the lines that show them.
+
+    The driver of the tests writes nothing, so both are watched on their way.
+    """
+
+    def __init__(self, app, monkeypatch):
+        self.app = app
+        self.log = []  # "send" or "forget" with a number, "paint" with the numbers then shown
+        self.pictures = []  # the data of each one sent, as it was written
+        self._paint = app._display
+        monkeypatch.setattr(app._driver, "write", self.write)
+        monkeypatch.setattr(app, "_display", self.display)
+
+    def write(self, data):
+        if data.startswith("\x1b_Ga=T"):
+            self.pictures.append(data)
+            self.log.append(("send", int(re.search(r"i=(\d+)", data)[1])))
+        for number in re.findall(r"a=d,d=I,i=(\d+)", data):
+            assert int(number) not in self.painted, f"removed while shown: {self.log}"
+            self.log.append(("forget", int(number)))
+
+    def display(self, screen, renderable):
+        self._paint(screen, renderable)
+        if renderable is not None and not self.app._batch_count:
+            self.log.append(("paint", numbers(self.app)))
+
+    @property
+    def painted(self):
+        return next((what for kind, what in reversed(self.log) if kind == "paint"), set())
+
+    @property
+    def held(self):
+        """The numbers of the pictures that the terminal has not been told to forget."""
+        sent = {number for kind, number in self.log if kind == "send"}
+        return sent - {number for kind, number in self.log if kind == "forget"}
+
+
+def numbers(app):
+    """The numbers of the pictures that the lines on the screen ask for."""
+    return {
+        int.from_bytes(bytes(segment.style.color.triplet))
+        for strip in app.screen._compositor.render_strips()
+        for segment in strip
+        if "\U0010eeee" in segment.text
+    }
 
 
 def rows(app):
@@ -223,7 +279,7 @@ async def test_there_is_no_place_when_there_will_be_no_cover(
         about.show(title)
         await wait_for(pilot, sentence)
         await until(pilot, lambda: rows(app)[0] == " Frieren", "the name, with nothing before it")
-        await pilot.pause(0.5)  # longer than a cover waits for its title to stay
+        await until(pilot, lambda: about._wait is None and not about._asking, "the end of it")
         assert rows(app)[0] == " Frieren"
         assert world.covers.asked == []
 
@@ -289,3 +345,65 @@ async def test_a_failure_from_before_a_change_does_not_stay(world, monkeypatch):
         await pilot.pause()  # all of it, so that nothing asks again after the failure
         changed.set()
         await until(pilot, lambda: shown(app) == {RED}, "the cover")
+
+
+async def test_the_picture_of_the_title_before_is_gone_at_once(world):
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: shown(app) == {RED}, "the cover")
+        world.covers.responds.clear()
+
+        about.show(SECOND)
+        await until(pilot, lambda: rows(app)[0].endswith("Frieren Season 2"), "the next title")
+        assert not shown(app)
+        assert rows(app)[0] == " " * 20 + "Frieren Season 2"  # the place stays
+        world.covers.responds.set()
+        await until(pilot, lambda: shown(app) == {BLUE}, "the cover")
+
+
+@pytest.mark.parametrize("late", ["a picture", "a failure"])
+async def test_what_comes_late_for_an_earlier_title_changes_nothing(world, monkeypatch, late):
+    if late == "a failure":
+        del world.covers.pictures[COVER]
+    load = world.covers.load
+    turns = {address: threading.Event() for address in (COVER, COVER_2)}
+
+    def one_by_one(address):
+        assert turns[address].wait(10)
+        return load(address)
+
+    monkeypatch.setattr(world.covers, "load", one_by_one)
+    app = world.start()
+    async with app.run_test(size=(80, 24)) as pilot:
+        about = await open_about(pilot)
+        about.show(FIRST)
+        await until(pilot, lambda: about._cover._loading, "the request")
+        about.show(SECOND)
+        await until(pilot, lambda: len(about._cover._loading) == 2, "the next request")
+        turns[COVER_2].set()
+        await until(pilot, lambda: shown(app) == {BLUE}, "the cover")
+
+        turns[COVER].set()
+        await until(pilot, lambda: not about._cover._loading, "the late one")
+        await pilot.pause()
+        assert shown(app) == {BLUE}
+
+
+async def test_a_reloaded_list_leaves_the_picture_where_it_is(world, monkeypatch):
+    app = kitty(world, monkeypatch)
+    async with app.run_test(size=(120, 30)) as pilot:
+        terminal = Terminal(app, monkeypatch)
+        await pilot.press("3")  # the season, with the cursor on the first title
+        await until(pilot, lambda: terminal.painted, "the lines")
+        [number] = terminal.painted
+        before = len(terminal.log)
+
+        await pilot.press("r")
+        season = app.screen._season
+        await until(pilot, lambda: len(world.mal.asked) == 2 and not season._jobs, "the reload")
+        app.titles_changed.publish(None)
+        await pilot.pause()
+        assert all(entry == ("paint", {number}) for entry in terminal.log[before:])
+        assert world.covers.asked == [COVER]
