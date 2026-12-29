@@ -4,17 +4,16 @@ Oglądanie anime z terminala: wyszukiwanie, odtwarzanie w mpv, powrót do przerw
 odcinka i śledzenie postępu w MyAnimeList (MAL). Komendy i pełnoekranowe TUI korzystają
 z tego samego rdzenia.
 
-Stan: decyzje D1–D5 zatwierdzone 2026-12-26, D6–D8 2026-12-28. Etapy 1–3 i okładki wydane (0.4.0), D7 i
-D8 są zaplanowane. Zostało pierwsze logowanie na prawdziwe konto MAL.
+Stan: decyzje D1–D5 zatwierdzone 2026-12-26, D6–D8 2026-12-28. Etapy 1–3 i okładki wydane (0.4.0), źródło
+jako dodatek (D7) gotowe w 0.5.0, D8 zaplanowane. Zostało pierwsze logowanie na prawdziwe konto MAL.
 
 ## Decyzje
 
 ### D1. Własny moduł źródła wideo
 
-Źródło to wymienny moduł w `src/anime_cli/providers/`, opisany kontraktem w
-`providers/base.py`. Pierwsze źródło: Miruro. W próbie z 2026-12-26 cztery z pięciu
-pierwszych wyników dla „frieren” miały od razu ID z MAL, więc tytułów zwykle nie trzeba
-dopasowywać po nazwie.
+Źródło to wymienny moduł, opisany kontraktem w `src/anime_cli/providers/base.py`. Od 0.5.0 jest osobną
+paczką (D7). Pierwsze źródło: Miruro. W próbie z 2026-12-26 cztery z pięciu pierwszych wyników dla
+„frieren” miały od razu ID z MAL, więc tytułów zwykle nie trzeba dopasowywać po nazwie.
 
 Koszt: gdy strona się zmieni, naprawiamy moduł sami. Dlatego moduł musi odróżniać „brak
 wyników” od „strona wygląda inaczej niż zwykle” i mówić o tym wprost.
@@ -77,10 +76,10 @@ Odrzucone:
 - sixel i obraz umieszczany współrzędnymi (foot, WezTerm, Konsole): Textual nie wie o takim obrazie, więc
   program musiałby sam go czyścić przy przewijaniu i pod oknami.
 
-### D7. Źródło wideo jako osobny dodatek (zaplanowane)
+### D7. Źródło wideo jako osobny dodatek
 
-W anime-cli zostają interfejs, historia, odtwarzanie i MAL, bez żadnej strony z wideo. Moduł Miruro
-przechodzi do osobnego projektu, który ma anime-cli w zależnościach, więc jedna komenda instaluje całość.
+W anime-cli są interfejs, historia, odtwarzanie i MAL, bez żadnej strony z wideo. Moduł Miruro jest w
+osobnym projekcie, który ma anime-cli w zależnościach, więc jedna komenda instaluje całość.
 Gdy źródło trzeba wymienić albo usunąć, reszta programu zostaje bez zmian.
 
 Dodatek zgłasza swoją klasę jako entry point w grupie `anime_cli.providers`. Program bierze to źródło,
@@ -89,7 +88,8 @@ które jest zainstalowane, a z kilku pierwsze po nazwie. Dodatek korzysta z `ani
 
 Bez źródła działa wszystko, co go nie potrzebuje: sezony, listy, opisy, okładki, historia i konto MAL.
 Tam, gdzie trzeba wideo, program mówi, że źródła nie ma, i nie proponuje ponownej próby. Tak samo jest,
-gdy dodatek się nie wczytuje, tylko że wtedy podaje powód.
+gdy dodatek się nie wczytuje, tylko że wtedy podaje powód. `anime --version` podaje wersje obu paczek, bo
+każda ma swoją.
 
 Dodatek wskazuje anime-cli adresem repo, bo w PyPI pod tą nazwą jest inny projekt. Komendę `anime`
 zgłasza też on, bo pipx udostępnia tylko komendy instalowanego pakietu. W próbie z 2026-12-29 (pipx 1.22
@@ -177,8 +177,8 @@ Historia leży lokalnie w SQLite.
    strumień sam ustępuje kolejnemu.
 2. **MAL i listy.**
 3. **TUI.** Projekt ekranów: [tui.md](tui.md).
-4. **Dodatki i paczka AUR.** Okładki (gotowe), źródło jako dodatek (D7), szukanie po tagach (D8),
-   pomijanie openingów, pobieranie, rekomendacje.
+4. **Dodatki i paczka AUR.** Okładki i źródło jako dodatek (gotowe), szukanie po tagach (D8), pomijanie
+   openingów, pobieranie, rekomendacje.
 
 ## Stan implementacji
 
@@ -270,6 +270,27 @@ Znane ograniczenia:
 - Do terminala idzie ok. 250 KB na okładkę, a przy bardzo dużych literach ok. 770 KB. Przez wolne ssh może
   to być widać.
 - Interfejsu nie da się wstrzymać klawiszem ctrl+z, Textual go nie obsługuje.
+
+### Źródło jako dodatek (2026-12-29)
+
+Sprawdzone na Archu i Ubuntu 24.04 z prawdziwą stroną i podstawionym kontem. pipx brał oba repo z lokalnych
+kopii:
+
+- jedna komenda instaluje obie paczki i odcinek się odtwarza,
+- przejście z 0.4.0 zachowuje historię, logowanie i odcinek, który czekał na wysłanie, a powrót do 0.4.0
+  historię,
+- dodatek działa też z anime-cli 0.4.0, więc może być opublikowany pierwszy,
+- bez dodatku działają sezony, opisy, okładki, listy, historia i konto, a przy wideo program raz mówi, że
+  źródła nie ma,
+- odtwarzacz, historia, synchronizacja i logowanie są te same co w 0.4.0.
+
+Znane ograniczenia:
+
+- Kto zaktualizuje 0.4.0 komendą z tamtego README (`pipx reinstall anime-cli`), zostanie bez źródła.
+  Komunikat prowadzi do sekcji README o dodatkach.
+- W kontenerze z Archem (mpv 0.42) napisy przyszły 17 z 42 razy dopiero ok. 5 s po obrazie, na Ubuntu
+  (mpv 0.37) ani razu na 10. Gdy wideo rusza, część zapytań DNS zostaje bez odpowiedzi, a system ponawia je
+  po 5 s. Nie wiadomo, czy tak jest też poza serwerem, na którym były próby.
 
 ## Dziennik decyzji
 

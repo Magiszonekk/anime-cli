@@ -1,6 +1,6 @@
 # TUI: projekt
 
-Stan: gotowe w 0.3.0 (2026-12-28), właściciel wypróbował układ i klawisze. Okładki dochodzą w 0.4.0.
+Stan: gotowe w 0.3.0 (2026-12-28), właściciel wypróbował układ i klawisze. Okładki doszły w 0.4.0.
 
 `anime` bez komendy otwiera pełnoekranowy interfejs. Robi to samo co komendy i korzysta z tego
 samego rdzenia. Dochodzą: opis tytułu obok listy, przełączanie list jednym klawiszem i
@@ -24,10 +24,10 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
 | Zakładka | Zawartość | Wymaga |
 | --- | --- | --- |
 | Unfinished | niedokończone serie i odcinki, z historii i z listy w MAL | niczego |
-| New | nowe odcinki oglądanych serii | konta MAL |
+| New | nowe odcinki oglądanych serii | konta MAL i źródła wideo |
 | Season | sezon, na start obecny | Client ID |
 | Lists | Planned, Completed i Dropped | konta MAL |
-| Search | wyszukiwarka źródła wideo | niczego |
+| Search | wyszukiwarka źródła wideo | źródła wideo |
 
 - Program startuje na „Unfinished”. Najpierw widać lokalną historię, po chwili dochodzi lista z
   MAL.
@@ -77,6 +77,7 @@ przeglądanie w trakcie odtwarzania. Teksty w programie są po angielsku, tak ja
   odcinku, także wtedy, gdy dubbing go nie ma i trzeba do niego wrócić.
 - W wąskim oknie opis nie mieści się obok odcinków. Wtedy `i` pokazuje go zamiast nich.
 - Tytuł bez odcinków, na przykład przed premierą, od razu pokazuje opis i datę premiery.
+- Bez źródła wideo jest tak samo: opis z okładką zajmuje całe okno, a nad nim stoi powód.
 
 ## Okładki
 
@@ -164,7 +165,8 @@ terminalu wysyła go `r`.
 - To, co już wiemy, widać od razu. Świeższe dane podmieniają listę, a kursor zostaje na tym
   samym tytule.
 - Brak internetu, konta albo Client ID to zwykły stan listy. W jej miejscu jest zdanie, czego
-  brakuje i który klawisz to załatwia.
+  brakuje i który klawisz to załatwia. Na brak źródła wideo żaden klawisz nie pomoże, więc zamiast niego
+  jest adres. Mieści się w całości także w 80 kolumnach, żeby dało się go kliknąć albo skopiować.
 - Rdzeń mówi tylko, co jest nie tak. Co z tym zrobić, dopisuje interfejs: komendy podają komendę,
   a TUI klawisz (`backend.explain`).
 - W tekstach nie podajemy klawisza, gdy fokus ma pole, bo zostałby w nim wpisany.
