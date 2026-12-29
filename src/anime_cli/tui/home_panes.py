@@ -54,6 +54,15 @@ class Item:
     audio: Audio | None = None  # None where the row says nothing about it
 
 
+class _List(Browser):
+    """The list of a tab."""
+
+    SCOPED_CSS = False  # for the rule about notifications
+    DEFAULT_CSS = """
+    Toast.-error { max-width: 100%; }  /* half of 80 columns would break an address in two */
+    """
+
+
 class Pane:
     """One tab of the main screen."""
 
@@ -61,7 +70,7 @@ class Pane:
 
     def __init__(self, screen: "HomeScreen") -> None:
         self.screen = screen
-        self.browser = Browser()
+        self.browser: Browser = _List()
 
     @property
     def app(self) -> "AnimeApp":

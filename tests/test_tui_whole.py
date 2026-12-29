@@ -14,13 +14,15 @@ import time
 from pathlib import Path
 
 import pytest
-from fakes import FRIEREN, on_mal, watched
-from tui_fakes import until, wait_for
+from fakes import FRIEREN, FRIEREN_2, LENGTH, on_mal, watched
+from tui_fakes import screen_text, until, wait_for
 
+from anime_cli import cli, providers
 from anime_cli.history import History
 from anime_cli.mal import LoginRequired, MalError
 from anime_cli.models import Audio
 from anime_cli.tui import app as tui
+from anime_cli.tui import background
 
 
 @pytest.mark.anyio
@@ -128,6 +130,49 @@ async def test_a_login_that_runs_out_during_an_episode_names_the_key_that_helps(
             "MyAnimeList wants you to log in again. Press a to do it. "
             "Your progress is saved and will be sent later."
         )
+
+
+def test_without_a_video_source_all_the_rest_works(world, monkeypatch):
+    """Started like the command does it. Whatever needs a video says what is missing."""
+    address = "https://github.com/Magiszonekk/anime-cli#video-sources"  # found only in one piece
+    world.mal.logged_in = True
+    world.mal.titles = [on_mal(FRIEREN), on_mal(FRIEREN_2, score=9.1)]
+    planned = watched("plan_to_watch", 0)
+    world.mal.listed = {FRIEREN_2.mal_id: on_mal(FRIEREN_2, listed=planned)}
+    world.history.record(FRIEREN, 1, 754, LENGTH)
+    screens = []
+
+    async def go_through(pilot):
+        async def look(*keys, wanted):
+            await pilot.press(*keys)
+            for text in wanted:
+                await wait_for(pilot, text)
+            screens.append(screen_text(pilot.app))
+
+        await look(wanted=["tester", "12:34"])
+        await look("p", wanted=[address])
+        pilot.app.clear_notifications()
+        await until(pilot, lambda: address not in screen_text(pilot.app))
+        await look("2", wanted=[address])
+        await look("3", wanted=["9.10"])
+        await look("enter", wanted=[address, world.mal.synopsis])
+        await look("escape", "4", wanted=["[ Planned ]", "Frieren Season 2"])
+        await look("5", *"frieren", "enter", wanted=[address])
+        await pilot.press("escape", "q")
+
+    run = tui.AnimeApp.run
+    monkeypatch.setattr(
+        tui.AnimeApp,
+        "run",
+        lambda app: run(app, headless=True, size=(80, 24), auto_pilot=go_through),
+    )
+    monkeypatch.setattr(providers, "entry_points", lambda group: [])
+    monkeypatch.setattr(background, "leave_behind", lambda: None)  # it replaces sys.stdout
+    monkeypatch.setattr(cli, "_is_terminal", lambda stream: True)
+
+    assert cli.main([]) == 0
+    assert [screen.count(address) for screen in screens] == [0, 1, 1, 0, 1, 0, 1]
+    assert not any("again" in screen for screen in screens)  # nor to look again
 
 
 # The whole program in a terminal of its own, over stand-ins for the site and mpv.
