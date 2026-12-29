@@ -2,6 +2,7 @@
 
 import importlib
 import sys
+from pathlib import Path
 
 import pytest
 from fakes import FRIEREN
@@ -91,6 +92,12 @@ def test_without_a_source_every_request_says_where_to_read_about_them(monkeypatc
             "No video source is installed, "
             "see https://github.com/Magiszonekk/anime-cli#video-sources"
         )
+
+
+def test_the_readme_has_the_section_that_the_message_leads_to():
+    readme = Path(__file__).parents[1] / "README.md"
+
+    assert "\n## Video sources\n" in readme.read_text()
 
 
 @pytest.mark.parametrize(

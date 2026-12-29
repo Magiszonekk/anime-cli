@@ -19,6 +19,10 @@ Early development.
 
 ## Install
 
+anime-cli comes without a source for videos. Sources are [add-ons](#video-sources), and each of them
+brings anime-cli along. To watch something, install an add-on, its README has the command. What
+follows installs anime-cli by itself, for seasons, descriptions, your lists and your history.
+
 On Arch Linux:
 
 ```sh
@@ -117,10 +121,19 @@ set it. When you log in to another account, what the one before has not got yet 
 The login is kept in `~/.local/share/anime-cli/mal-token.json`, which only you can read. It runs
 out when you do not use it for a month.
 
-## Where the videos come from
+## Video sources
 
-They are streamed from miruro.cx, a site this project has no ties to. anime-cli hosts nothing.
-When the site changes, playback can break until the module for it is updated.
+anime-cli hosts nothing and knows no video site. It plays what an add-on finds, a separate package
+for one site. An add-on depends on anime-cli, so one command installs both and one updates both, see
+its README.
+
+Without an add-on everything works that needs no video. The rest says that no source is installed.
+
+If you have anime-cli by itself, or 0.4.0 or older, which had a source inside, run
+`pipx uninstall anime-cli` before you install an add-on. Otherwise `anime` goes on starting the old
+one. Your history, your Client ID and your login stay.
+
+How to write an add-on is said in [`anime_cli.providers`](src/anime_cli/providers/__init__.py).
 
 ## Planned
 
@@ -134,7 +147,7 @@ Design notes (in Polish): [docs/koncept.md](docs/koncept.md) and [docs/tui.md](d
 ```sh
 uv sync
 uv run pytest           # the player tests need mpv and ffmpeg, without them they are skipped
-uv run pytest -m live   # talks to the real sites, some tests need MAL_CLIENT_ID
+uv run pytest -m live   # talks to the real MyAnimeList, most tests need MAL_CLIENT_ID
 ```
 
 ## License
