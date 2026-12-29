@@ -77,13 +77,20 @@ def combine(entries: Iterable[Entry], listed: Iterable[MalTitle]) -> list[Title]
     return sorted(titles, key=lambda title: title.updated_at, reverse=True)
 
 
+def require_source(provider: Provider) -> None:
+    """Raise NoSource now if there is no video source, and not only with the first request."""
+    if provider.name == "none":  # what default_provider() returns then, it refuses every request
+        provider.search("")
+
+
 def find_new_episodes(
     provider: Provider, titles: Sequence[Title]
 ) -> tuple[list[tuple[Title, list[Episode]]], list[ProviderError]]:
     """Return the titles with episodes past the user's count, and what could not be checked.
 
-    Raises NoSource, which would be the answer for every title.
+    Raises NoSource, also when there is no title to check.
     """
+    require_source(provider)
 
     def check(title: Title) -> tuple[Title, list[Episode]] | ProviderError:
         try:

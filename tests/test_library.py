@@ -7,11 +7,12 @@ from threading import Barrier, Lock
 
 import pytest
 
+from anime_cli import providers
 from anime_cli.history import Entry, Progress
 from anime_cli.library import CHECKS_AT_ONCE, Title, combine, find_new_episodes
 from anime_cli.mal import Airing, ListState, ListStatus, MalTitle
 from anime_cli.models import Anime, Audio, Episode
-from anime_cli.providers import NoSource, Provider, ProviderUnavailable
+from anime_cli.providers import NoSource, Provider, ProviderUnavailable, default_provider
 
 TODAY = date(2026, 12, 26)
 LENGTH = 1440.0
@@ -116,13 +117,12 @@ def test_find_new_episodes():
     assert str(error) == "The site does not respond."
 
 
-def test_without_a_video_source_there_is_one_error_and_not_one_for_each_title():
-    class NoSite(Site):
-        def episodes(self, anime, audio=Audio.SUB):
-            raise NoSource("There is none.")
+@pytest.mark.parametrize("count", [0, 9])
+def test_without_a_video_source_there_is_one_error_however_many_titles(monkeypatch, count):
+    monkeypatch.setattr(providers, "entry_points", lambda group: [])
 
-    with pytest.raises(NoSource, match="There is none"):
-        find_new_episodes(NoSite(), [make_title(None, on_mal("watching", 1))] * 9)
+    with pytest.raises(NoSource, match="No video source is installed"):
+        find_new_episodes(default_provider(), [make_title(None, on_mal("watching", 1))] * count)
 
 
 def test_a_few_titles_are_checked_at_a_time():

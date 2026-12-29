@@ -21,7 +21,7 @@ from anime_cli.describe import (
     season_name,
 )
 from anime_cli.history import History, HistoryError
-from anime_cli.library import Title, combine, find_new_episodes
+from anime_cli.library import Title, combine, find_new_episodes, require_source
 from anime_cli.login import is_logged_in, log_in, log_out, open_account
 from anime_cli.mal import (
     TIMEOUT,
@@ -35,7 +35,7 @@ from anime_cli.mal import (
 from anime_cli.menu import MenuError, choose
 from anime_cli.models import Audio, Episode, Stream
 from anime_cli.player import PlayerError
-from anime_cli.providers import Provider, ProviderError, default_provider, installed_source
+from anime_cli.providers import ProviderError, default_provider, installed_source
 from anime_cli.session import Session, TitleNotFound
 from anime_cli.text import clock, printable
 from anime_cli.tracker import Tracker
@@ -238,14 +238,6 @@ def _tracking(
         yield tracker
 
 
-def _video_source() -> Provider:
-    """Open the source, or raise NoSource at once and not only with the first request."""
-    provider = default_provider()
-    if provider.name == "none":  # what default_provider() returns when there is no source
-        provider.search("")
-    return provider
-
-
 def _interface(args: argparse.Namespace, history: History) -> int:
     from anime_cli.tui.app import run  # Textual is slow to import, the commands do without it
 
@@ -295,7 +287,9 @@ def _continue(args: argparse.Namespace, history: History) -> int:
 
 
 def _new(args: argparse.Namespace, history: History) -> int:
-    with _video_source() as provider, _tracking(history, required=True) as tracker:
+    provider = default_provider()
+    require_source(provider)  # before anything is asked of the account
+    with provider, _tracking(history, required=True) as tracker:
         titles = combine(history.entries(), tracker.titles())
         followed = [title for title in titles if title.is_followed(date.today())]
         if not followed:
