@@ -83,7 +83,26 @@ W anime-cli zostają interfejs, historia, odtwarzanie i MAL, bez żadnej strony 
 przechodzi do osobnego projektu, który ma anime-cli w zależnościach, więc jedna komenda instaluje całość.
 Gdy źródło trzeba wymienić albo usunąć, reszta programu zostaje bez zmian.
 
-Odrzucone: trzeci program jako instalator, bo dodatek sam dociąga anime-cli.
+Dodatek zgłasza swoją klasę jako entry point w grupie `anime_cli.providers`. Program bierze to źródło,
+które jest zainstalowane, a z kilku pierwsze po nazwie. Dodatek korzysta z `anime_cli.providers`,
+`anime_cli.models` i `anime_cli.threads`, więc po zmianie w nich trzeba sprawdzić także jego.
+
+Bez źródła działa wszystko, co go nie potrzebuje: sezony, listy, opisy, okładki, historia i konto MAL.
+Tam, gdzie trzeba wideo, program mówi, że źródła nie ma, i nie proponuje ponownej próby. Tak samo jest,
+gdy dodatek się nie wczytuje, tylko że wtedy podaje powód.
+
+Dodatek wskazuje anime-cli adresem repo, bo w PyPI pod tą nazwą jest inny projekt. Komendę `anime`
+zgłasza też on, bo pipx udostępnia tylko komendy instalowanego pakietu. W próbie z 2026-12-29 (pipx 1.22
+na Archu i 1.4.3 na Ubuntu):
+
+- jedna komenda instaluje obie części, a `pipx reinstall anime-cli-miruro` obie aktualizuje,
+- obok zainstalowanego anime-cli 0.4.0 komenda `anime` dalej uruchamia stare, dlatego przejście zaczyna
+  się od `pipx uninstall anime-cli`.
+
+Odrzucone:
+
+- trzeci program jako instalator, bo dodatek sam dociąga anime-cli,
+- `pipx inject anime-cli` z adresem dodatku: na Archu kończy się konfliktem zależności.
 
 ### D8. Szukanie po tagach w katalogu MAL zapisanym na dysku (zaplanowane)
 
