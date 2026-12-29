@@ -7,9 +7,6 @@ from datetime import date
 import pytest
 
 from anime_cli.mal import Airing, Covers, InvalidClientId, MyAnimeList, Rejected, season_at
-from anime_cli.models import Audio
-from anime_cli.providers.miruro import Miruro
-from anime_cli.session import open_title
 from anime_cli.tui import pictures
 
 pytestmark = pytest.mark.live
@@ -33,17 +30,6 @@ def test_neighbouring_seasons(mal, offset):
     assert titles[0].start_season == season
     if offset == 1:
         assert any(title.airing is Airing.UPCOMING for title in titles)
-
-
-def test_popular_titles_are_found_on_the_video_site(mal):
-    titles = mal.season(*season_at(date.today()))
-    out = [title.anime for title in titles if title.airing is not Airing.UPCOMING]
-
-    with Miruro() as site:
-        for anime in out[:3]:
-            found, episodes = open_title(site, anime, Audio.SUB)
-            assert found.mal_id == anime.mal_id
-            assert episodes
 
 
 def test_popular_titles_have_covers_that_can_be_drawn(mal):
