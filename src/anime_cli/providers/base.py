@@ -29,10 +29,14 @@ class NotFound(ProviderError):
     """The site works, but it does not have this title, episode or audio version."""
 
 
+class NoSource(ProviderError):
+    """There is no site to ask: no source is installed, or the one that is does not load."""
+
+
 class Provider(ABC):
     """A video source. Methods block; the TUI runs them in worker threads."""
 
-    name: ClassVar[str]
+    name: ClassVar[str]  # the history keeps it with every title, so it must stay the same
 
     @abstractmethod
     def search(self, query: str) -> list[Anime]:
