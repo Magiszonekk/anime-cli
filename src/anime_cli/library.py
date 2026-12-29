@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from anime_cli.history import Entry, Progress
 from anime_cli.mal import Airing, ListState, ListStatus, MalTitle
 from anime_cli.models import Anime, Audio, Episode
-from anime_cli.providers import Provider, ProviderError
+from anime_cli.providers import NoSource, Provider, ProviderError
 from anime_cli.session import open_title
 from anime_cli.threads import DaemonPool
 from anime_cli.tracker import latest
@@ -80,11 +80,16 @@ def combine(entries: Iterable[Entry], listed: Iterable[MalTitle]) -> list[Title]
 def find_new_episodes(
     provider: Provider, titles: Sequence[Title]
 ) -> tuple[list[tuple[Title, list[Episode]]], list[ProviderError]]:
-    """Return the titles with episodes past the user's count, and what could not be checked."""
+    """Return the titles with episodes past the user's count, and what could not be checked.
+
+    Raises NoSource, which would be the answer for every title.
+    """
 
     def check(title: Title) -> tuple[Title, list[Episode]] | ProviderError:
         try:
             anime, episodes = open_title(provider, title.anime, title.audio)
+        except NoSource:
+            raise
         except ProviderError as error:
             return error
         new = [episode for episode in episodes if episode.number > title.status.watched]

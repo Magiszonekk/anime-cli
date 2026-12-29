@@ -23,7 +23,7 @@ from anime_cli.mal import (
     MalTitle,
 )
 from anime_cli.models import Anime, Audio, Episode, Stream
-from anime_cli.providers import Provider, ProviderUnavailable
+from anime_cli.providers import NoSource, Provider, ProviderUnavailable
 from anime_cli.tui import backend as backend_module
 from anime_cli.tui.backend import Access, Backend, explain
 
@@ -1041,9 +1041,10 @@ def test_errors_that_the_account_window_can_mend_name_its_key(error, said):
         (InvalidClientId("It is refused."), "It is refused. Press a to enter another one."),
         (MalError("Unreachable."), "Unreachable. Press r to try again."),
         (ProviderUnavailable("timed out"), "timed out. Press r to try again."),
+        (NoSource("None, see https://example.com"), "None, see https://example.com"),
     ],
 )
-def test_other_errors_get_the_advice_of_the_screen(error, said):
+def test_other_errors_get_the_advice_of_the_screen_if_it_can_help(error, said):
     assert explain(error, "Press r to try again.") == said
 
 

@@ -12,7 +12,7 @@ from tui_fakes import screen_text, until, wait_for
 
 from anime_cli.mal import Airing, InvalidClientId, MalError
 from anime_cli.models import Anime, Audio
-from anime_cli.providers import ProviderUnavailable
+from anime_cli.providers import NoSource, ProviderUnavailable
 from anime_cli.tui.about import About
 from anime_cli.tui.account import AccountScreen
 from anime_cli.tui.app import KeysScreen
@@ -830,6 +830,35 @@ async def test_a_title_that_the_site_does_not_have_says_so(world, size):
         await until(pilot, lambda: about.region.width == size[0], "the whole width for it")
         assert not browser(pilot.app).display
         assert pilot.app.screen.focused is None
+
+
+@pytest.mark.parametrize("size", [NARROW, WIDE])
+async def test_without_a_video_source_the_description_has_the_screen_to_itself(world, size):
+    world.site.error = NoSource("No source, see https://example.com")
+    async with world.start().run_test(size=size, notifications=True) as pilot:
+        pilot.app.open_title(FRIEREN)
+
+        await wait_for(pilot, "An elf outlives her friends.")
+        await wait_for(pilot, "No source, see https://example.com")
+
+        about = pilot.app.screen.query_one(About)
+        await until(pilot, lambda: about.region.width == size[0], "the whole width for it")
+        assert not browser(pilot.app).display
+        assert "try again" not in screen_text(pilot.app)
+        await keys_are(pilot, ["esc Back"], absent=["enter Play", "d Dub"])
+        await pilot.press("d", "enter")  # neither has anything to do
+        await pilot.pause()
+        assert not pilot.app._notifications
+
+
+async def test_a_title_that_is_not_out_yet_says_when_it_starts_also_without_a_source(world):
+    world.site.error = NoSource("No source, see https://example.com")
+    world.mal.titles = [on_mal(FRIEREN, Airing.UPCOMING, start_date="2027-01-10", score=None)]
+    async with world.start().run_test(size=NARROW) as pilot:
+        pilot.app.open_title(FRIEREN)
+
+        await wait_for(pilot, "Frieren is not out yet (starts 2027-01-10).")
+        assert "No source" not in screen_text(pilot.app)
 
 
 async def test_one_escape_leaves_a_title_that_turns_out_to_have_no_episodes(world):

@@ -25,7 +25,7 @@ from fakes import (
     watched,
 )
 
-from anime_cli import cli, login, player, session
+from anime_cli import cli, login, player, providers, session
 from anime_cli.cli import main
 from anime_cli.credentials import client_id_path, write_private
 from anime_cli.history import History
@@ -55,6 +55,13 @@ def site(monkeypatch):
     site = FakeSite()
     monkeypatch.setattr(cli, "default_provider", lambda: site)
     return site
+
+
+@pytest.fixture
+def no_source(monkeypatch, site):
+    """The program as it is without an add-on."""
+    monkeypatch.setattr(cli, "default_provider", providers.default_provider)
+    monkeypatch.setattr(providers, "entry_points", lambda group: [])
 
 
 @pytest.fixture(autouse=True)
@@ -730,6 +737,56 @@ def test_new_says_how_to_look_for_a_title_that_the_site_does_not_have(site, mal,
     assert capsys.readouterr().err == (
         'Could not find "Frieren" on fake. To look for it yourself: anime search <title>\n'
     )
+
+
+NO_SOURCE = (
+    "anime: No video source is installed, "
+    "see https://github.com/Magiszonekk/anime-cli#video-sources\n"
+)
+
+
+def test_search_without_a_video_source_says_so_in_one_line(no_source, capsys):
+    assert main(["search", "frieren"]) == 1
+    assert capsys.readouterr() == ("", NO_SOURCE)
+
+
+@pytest.mark.parametrize(
+    ("command", "prompt"),
+    [(["season"], "Fall 2026"), (["list"], "Unfinished"), (["continue"], "Continue")],
+)
+def test_lists_are_shown_without_a_video_source(no_source, menu, mal, capsys, command, prompt):
+    mal.logged_in = True
+    mal.titles = [on_mal(FRIEREN), on_mal(FRIEREN_2)]
+    mal.listed = {
+        title.anime.mal_id: replace(title, listed=watched("watching", 1)) for title in mal.titles
+    }
+    menu.answers = [None, "Season 2"]
+
+    assert main(command) == 0  # only looked at
+    assert [shown[0] for shown in menu.shown] == [prompt]
+    assert capsys.readouterr().err == ""
+
+    assert main(command) == 1
+    assert capsys.readouterr().err == NO_SOURCE
+
+
+@pytest.mark.parametrize("logged_in", [False, True])
+def test_new_without_a_video_source_says_so_before_anything_else(no_source, mal, capsys, logged_in):
+    mal.logged_in = logged_in
+    mal.error = MalError("Could not reach MyAnimeList.")  # it is not even asked
+
+    assert main(["new"]) == 1
+    assert capsys.readouterr() == ("", NO_SOURCE)
+
+
+def test_the_history_and_the_account_need_no_video_source(no_source, mal, capsys):
+    with History() as history:
+        history.record(FRIEREN, 2, LENGTH, LENGTH)
+
+    for command in ("history", "login", "sync", "logout"):
+        assert main([command]) == 0
+    assert mal.listed[52991].listed.watched == 2
+    assert capsys.readouterr().err == ""
 
 
 def test_logout(mal):

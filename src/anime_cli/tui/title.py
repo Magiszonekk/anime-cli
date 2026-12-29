@@ -13,7 +13,7 @@ from anime_cli.describe import describe_upcoming, facts, out_of, viewing
 from anime_cli.history import Progress
 from anime_cli.mal import Airing, Details, ListState, ListStatus
 from anime_cli.models import Anime, Audio, Episode
-from anime_cli.providers import NotFound
+from anime_cli.providers import NoSource, NotFound
 from anime_cli.session import Session
 from anime_cli.text import printable
 from anime_cli.tui import background
@@ -173,8 +173,10 @@ class TitleScreen(Screen[None]):
             case "scroll_about":
                 return wide or info or empty
             case "audio":
-                if parameters[0] == self.audio or (empty and self._upcoming()):
-                    return False  # before the premiere neither audio has anything
+                # Before the premiere and without a video source neither audio has anything.
+                nothing = empty and (self._upcoming() or isinstance(self._error, NoSource))
+                if parameters[0] == self.audio or nothing:
+                    return False
                 # Grey while a switch is under way, and until the first load has ended.
                 ready = self._wanted is None and (self._sessions or self._error)
                 return True if ready else None
@@ -281,7 +283,7 @@ class TitleScreen(Screen[None]):
             self._browser.show_message(explain(self._error, "Press r to try again."))
         if self._loading():
             self._browser.show_loading()
-        empty = session is None and isinstance(self._error, NotFound)
+        empty = session is None and isinstance(self._error, (NotFound, NoSource))
         self.set_class(empty, "-empty")
         if empty:
             self._why.update(self._why_empty())

@@ -23,7 +23,7 @@ from anime_cli.mal import (
     MyAnimeList,
 )
 from anime_cli.models import Anime, Audio, Episode
-from anime_cli.providers import Provider
+from anime_cli.providers import NoSource, Provider
 from anime_cli.session import Session
 from anime_cli.tracker import Tracker
 
@@ -46,12 +46,14 @@ def explain(error: Exception, otherwise: str = "") -> str:
     """Say what is wrong, and which key helps.
 
     Where the account window can mend it, that is its key. ``otherwise`` is the advice for all
-    other errors, for example "Press r to try again."
+    other errors, for example "Press r to try again." Without a video source no key helps.
     """
     if isinstance(error, LoginRequired):
         advice = f"Press a to {'do it' if error.expired else 'log in'}."
     elif isinstance(error, InvalidClientId):
         advice = "Press a to enter another one."
+    elif isinstance(error, NoSource):
+        advice = ""
     else:
         advice = otherwise
     text = str(error)

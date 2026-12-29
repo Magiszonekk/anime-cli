@@ -11,7 +11,7 @@ from anime_cli.history import Entry, Progress
 from anime_cli.library import CHECKS_AT_ONCE, Title, combine, find_new_episodes
 from anime_cli.mal import Airing, ListState, ListStatus, MalTitle
 from anime_cli.models import Anime, Audio, Episode
-from anime_cli.providers import Provider, ProviderUnavailable
+from anime_cli.providers import NoSource, Provider, ProviderUnavailable
 
 TODAY = date(2026, 12, 26)
 LENGTH = 1440.0
@@ -114,6 +114,15 @@ def test_find_new_episodes():
     assert title.anime.provider_id == "found"
     assert [episode.number for episode in episodes] == [6, 7]
     assert str(error) == "The site does not respond."
+
+
+def test_without_a_video_source_there_is_one_error_and_not_one_for_each_title():
+    class NoSite(Site):
+        def episodes(self, anime, audio=Audio.SUB):
+            raise NoSource("There is none.")
+
+    with pytest.raises(NoSource, match="There is none"):
+        find_new_episodes(NoSite(), [make_title(None, on_mal("watching", 1))] * 9)
 
 
 def test_a_few_titles_are_checked_at_a_time():

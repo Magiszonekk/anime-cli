@@ -20,7 +20,7 @@ from tui_fakes import screen_text, until, wait_for
 
 from anime_cli.mal import Airing, InvalidClientId, LoginRequired, MalError
 from anime_cli.models import Anime, Audio
-from anime_cli.providers import ProviderUnavailable
+from anime_cli.providers import NoSource, ProviderUnavailable
 from anime_cli.tui import app as tui
 from anime_cli.tui import home, home_panes
 from anime_cli.tui.about import About
@@ -1262,6 +1262,36 @@ async def test_what_cannot_be_reached_is_named_and_r_tries_again(world):
         world.site.error = None
         await pilot.press("enter")
         await shows(pilot, "4 ep.")
+
+
+async def test_without_a_video_source_new_and_search_say_so_and_name_no_key(world):
+    airing(world)
+    world.site.error = NoSource("No source, see https://example.com")
+    async with running(world) as (pilot, app):
+        await pilot.press("2")
+        await shows(pilot, "No source")
+        assert sentence(app) == "No source, see https://example.com"
+        assert toasts(app) == []  # said once
+
+        await search(pilot, "frieren")
+        await shows(pilot, "No source")
+        assert sentence(app) == "No source, see https://example.com"
+        assert focus(app) == "field"
+
+
+async def test_p_without_a_video_source_says_so_and_the_lists_stay(world):
+    seasons(world)
+    viewed(world, FRIEREN, 1, 754)
+    world.site.error = NoSource("No source, see https://example.com")
+    async with running(world) as (pilot, app):
+        await pilot.press("p")
+        await until(pilot, lambda: toasts(app))
+        assert toasts(app) == ["No source, see https://example.com"]
+        assert app.playback.playing is None
+        assert rows(app) == [["Frieren", "1 of 4", "12:34"]]
+
+        await pilot.press("3")
+        await shows(pilot, "8.91")
 
 
 async def test_a_failed_reload_keeps_the_rows_and_says_why(world):
