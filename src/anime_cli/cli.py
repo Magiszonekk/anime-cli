@@ -35,7 +35,7 @@ from anime_cli.mal import (
 from anime_cli.menu import MenuError, choose
 from anime_cli.models import Audio, Episode, Stream
 from anime_cli.player import PlayerError
-from anime_cli.providers import Provider, ProviderError, default_provider
+from anime_cli.providers import Provider, ProviderError, default_provider, installed_source
 from anime_cli.session import Session, TitleNotFound
 from anime_cli.text import clock, printable
 from anime_cli.tracker import Tracker
@@ -63,6 +63,9 @@ QUICK_TIMEOUT = 4.0
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.version:
+        print(_versions())
+        return 0
     if args.run is None:
         if not (_is_terminal(sys.stdin) and _is_terminal(sys.stdout)):
             parser.print_help()
@@ -119,6 +122,14 @@ def _explain(error: Exception) -> str:
     return str(error)
 
 
+def _versions() -> str:
+    """The program and its video source, whoever reports a problem has to name both."""
+    lines = [f"anime-cli {__version__}"]
+    if source := installed_source():
+        lines.append(f"{source.dist.name} {source.dist.version}")
+    return "\n".join(lines)
+
+
 def height(text: str) -> int:
     return int(text.removesuffix("p"))
 
@@ -135,7 +146,9 @@ def _parser() -> argparse.ArgumentParser:
         description="Watch anime from the terminal.",
         formatter_class=argparse.RawDescriptionHelpFormatter,  # keeps the lines of KEYS
     )
-    parser.add_argument("--version", action="version", version=f"anime-cli {__version__}")
+    parser.add_argument(
+        "--version", action="store_true", help="show the version, also of the video source"
+    )
     parser.set_defaults(run=None)
     # Without prog the help of every command would begin with the whole usage from above.
     commands = parser.add_subparsers(title="commands", metavar="<command>", prog="anime")

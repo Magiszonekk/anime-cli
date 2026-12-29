@@ -25,7 +25,7 @@ from fakes import (
     watched,
 )
 
-from anime_cli import cli, login, player, providers, session
+from anime_cli import __version__, cli, login, player, providers, session
 from anime_cli.cli import main
 from anime_cli.credentials import client_id_path, write_private
 from anime_cli.history import History
@@ -903,6 +903,24 @@ def test_without_a_command_and_a_terminal_help_is_shown(
     assert main([]) == 0
     assert "continue" in capsys.readouterr().out
     assert interface.opened == []
+
+
+def test_the_version_names_the_program_alone_without_a_video_source(no_source, capsys):
+    assert main(["--version"]) == 0
+    assert capsys.readouterr().out == f"anime-cli {__version__}\n"
+
+
+def test_the_version_names_the_video_source_also_when_that_does_not_load(
+    monkeypatch, tmp_path, capsys
+):
+    info = tmp_path / "anime_cli_another-1.2.dist-info"  # what pip leaves behind
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: anime-cli-another\nVersion: 1.2\n")
+    (info / "entry_points.txt").write_text("[anime_cli.providers]\nanother = not_there:Source\n")
+    monkeypatch.syspath_prepend(tmp_path)
+
+    assert main(["--version"]) == 0
+    assert capsys.readouterr().out == f"anime-cli {__version__}\nanime-cli-another 1.2\n"
 
 
 def test_help_begins_with_anime_alone_opening_the_interface(monkeypatch, capsys):
