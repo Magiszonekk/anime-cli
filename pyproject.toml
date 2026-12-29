@@ -38,7 +38,7 @@ packages = ["src/anime_cli"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-m 'not live'"
-markers = ["live: talks to the real site, run with `pytest -m live`"]
+markers = ["live: talks to the real MyAnimeList, run with `pytest -m live`"]
 
 [tool.ruff]
 line-length = 100

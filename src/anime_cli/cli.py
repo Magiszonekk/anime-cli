@@ -21,7 +21,7 @@ from anime_cli.describe import (
     season_name,
 )
 from anime_cli.history import History, HistoryError
-from anime_cli.library import Title, combine, find_new_episodes, require_source
+from anime_cli.library import Title, combine, find_new_episodes
 from anime_cli.login import is_logged_in, log_in, log_out, open_account
 from anime_cli.mal import (
     TIMEOUT,
@@ -35,7 +35,7 @@ from anime_cli.mal import (
 from anime_cli.menu import MenuError, choose
 from anime_cli.models import Audio, Episode, Stream
 from anime_cli.player import PlayerError
-from anime_cli.providers import ProviderError, default_provider, installed_source
+from anime_cli.providers import ProviderError, default_provider, installed_source, require_source
 from anime_cli.session import Session, TitleNotFound
 from anime_cli.text import clock, printable
 from anime_cli.tracker import Tracker

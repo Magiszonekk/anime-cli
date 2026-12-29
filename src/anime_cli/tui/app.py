@@ -94,6 +94,7 @@ class AnimeApp(App[None]):
         &.-command-palette { display: none; }
     }
     .-covered Toast { visibility: hidden; }  /* see _screen_changed() */
+    Toast.-error { max-width: 100%; }  /* half of 80 columns would break an address in two */
     CommandPalette:ansi > .command-palette--help-text {
         text-style: not dim not bold;
     }

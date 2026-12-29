@@ -31,6 +31,7 @@ __all__ = [
     "ProviderUnavailable",
     "default_provider",
     "installed_source",
+    "require_source",
 ]
 
 
@@ -56,6 +57,12 @@ def default_provider() -> Provider:
     except Exception as error:  # the code of an add-on can fail in any way
         reason = str(error) or type(error).__name__
         return _Missing(f"The video source {source.name} does not load: {reason}")
+
+
+def require_source(provider: Provider) -> None:
+    """Raise NoSource now if there is no source, and not only with the first request."""
+    if isinstance(provider, _Missing):
+        provider.search("")
 
 
 class _Missing(Provider):

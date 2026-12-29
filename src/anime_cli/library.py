@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from anime_cli.history import Entry, Progress
 from anime_cli.mal import Airing, ListState, ListStatus, MalTitle
 from anime_cli.models import Anime, Audio, Episode
-from anime_cli.providers import NoSource, Provider, ProviderError
+from anime_cli.providers import NoSource, Provider, ProviderError, require_source
 from anime_cli.session import open_title
 from anime_cli.threads import DaemonPool
 from anime_cli.tracker import latest
@@ -75,12 +75,6 @@ def combine(entries: Iterable[Entry], listed: Iterable[MalTitle]) -> list[Title]
     ]
     titles += [Title(title.anime, Audio.SUB, None, 0, title) for title in by_id.values()]
     return sorted(titles, key=lambda title: title.updated_at, reverse=True)
-
-
-def require_source(provider: Provider) -> None:
-    """Raise NoSource now if there is no video source, and not only with the first request."""
-    if provider.name == "none":  # what default_provider() returns then, it refuses every request
-        provider.search("")
 
 
 def find_new_episodes(
