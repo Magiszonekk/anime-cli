@@ -60,6 +60,13 @@ def test_client_id_is_asked_for_once_and_kept_private(typed):
     connect().close()
 
 
+def test_whoever_is_asked_for_a_client_id_is_led_to_the_privacy_policy(typed, capsys):
+    typed(GOOD)
+    connect().close()
+
+    assert credentials.PRIVACY in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("wrong", ["", "0" * 32, "two words", "żółw"])
 def test_wrong_client_id_is_not_accepted(typed, capsys, wrong):
     typed(wrong, GOOD)

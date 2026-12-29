@@ -237,6 +237,8 @@ async def test_from_a_client_id_to_the_name_of_the_account(site, start, browser)
         await open_window(pilot, "client-id")
         await wait_for(pilot, "https://myanimelist.net/apiconfig")
         assert "https://myanimelist.net/apiconfig" in links_on_screen(app)
+        assert credentials.PRIVACY in links_on_screen(app)
+        assert credentials.PRIVACY in screen_text(app)  # in one piece
         assert f"     {credentials.REDIRECT_URL}\n" in screen_text(app)
         assert_fits(app)
 
@@ -247,6 +249,8 @@ async def test_from_a_client_id_to_the_name_of_the_account(site, start, browser)
         assert load_client_id() == CLIENT_ID
         assert app.backend.access is Access.PUBLIC  # seasons and descriptions work at once
         assert "This is optional" in screen_text(app)
+        assert credentials.PRIVACY in links_on_screen(app)
+        assert credentials.PRIVACY in screen_text(app)
         assert browser.opened == []
         assert_fits(app)
 

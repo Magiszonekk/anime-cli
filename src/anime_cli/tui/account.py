@@ -22,7 +22,13 @@ from textual.screen import ModalScreen
 from textual.style import Style
 from textual.widgets import Button, Input, Static
 
-from anime_cli.credentials import INSTRUCTIONS, REDIRECT_URL, load_client_id, save_client_id
+from anime_cli.credentials import (
+    INSTRUCTIONS,
+    PRIVACY,
+    REDIRECT_URL,
+    load_client_id,
+    save_client_id,
+)
 from anime_cli.login import LoginAttempt, is_logged_in, log_out
 from anime_cli.mal import InvalidClientId, MalError
 from anime_cli.text import printable
@@ -35,7 +41,8 @@ if TYPE_CHECKING:
 WHY = "Seasons, descriptions and your own list come from MyAnimeList."
 OFFER = (
     "With your account, what you watch here goes on your MyAnimeList list, and the tabs New "
-    "and Lists work. This is optional: seasons and descriptions work without it."
+    "and Lists work. This is optional: seasons and descriptions work without it.\n\n"
+    f"By logging in you agree to the privacy policy of anime-cli:\n{PRIVACY}"
 )
 
 
@@ -187,7 +194,7 @@ class AccountScreen(ModalScreen[None]):
                     yield Button("Save", id="save", compact=True)
                     yield Button("Close", classes="close", compact=True)
             with Vertical(id="offer", classes="step"):
-                yield Static(OFFER, classes="text")
+                yield Static(_linked(OFFER), classes="text")
                 yield Static(id="offer-message", classes="message", markup=False)
                 with Horizontal(classes="buttons"):
                     yield Button("Log in", id="log-in", compact=True)
@@ -505,10 +512,14 @@ def _field(field: Input) -> Horizontal:
 
 
 def _instructions() -> Content:
-    """The steps to get a Client ID as the terminal prints them, with their page as a link."""
+    """The steps to get a Client ID as the terminal prints them, with the pages as links."""
     # On a line of its own the redirect address is never broken, and is easy to select.
-    text = INSTRUCTIONS.rstrip().replace(f" {REDIRECT_URL}", f"\n     {REDIRECT_URL}")
+    return _linked(INSTRUCTIONS.rstrip().replace(f" {REDIRECT_URL}", f"\n     {REDIRECT_URL}"))
+
+
+def _linked(text: str) -> Content:
+    """The text with its pages as links. The redirect address is no page, it has no https."""
     content = Content(text)
-    if page := re.search(r"https://\S+", text):
+    for page in re.finditer(r"https://\S+", text):
         content = content.stylize(Style(link=page[0]), *page.span())
     return content

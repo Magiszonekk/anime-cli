@@ -28,6 +28,7 @@ import httpx
 from platformdirs import user_data_path
 
 from anime_cli.credentials import (
+    PRIVACY,
     REDIRECT_URL,
     get_client_id,
     replacing_privately,
@@ -290,6 +291,7 @@ def log_in() -> None:
     """Let the user connect their account in the browser."""
     attempt = LoginAttempt(get_client_id())
     try:
+        print(f"By logging in you agree to the privacy policy of anime-cli:\n{PRIVACY}\n")
         print(f"Allow access to your list on this page:\n\n{attempt.url}\n")
         attempt.open_browser()
         print("If the page after that does not load, copy its address and paste it here.")

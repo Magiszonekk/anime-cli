@@ -23,6 +23,9 @@ anime-cli comes without a source for videos. Sources are [add-ons](#video-source
 brings anime-cli along. To watch something, install an add-on, its README has the command. What
 follows installs anime-cli by itself, for seasons, descriptions, your lists and your history.
 
+What the program keeps and sends is said in its [privacy policy](PRIVACY.md). By installing it you
+agree to that.
+
 On Arch Linux:
 
 ```sh

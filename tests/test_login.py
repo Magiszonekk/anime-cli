@@ -24,7 +24,7 @@ import httpx
 import pytest
 
 from anime_cli import login, mal
-from anime_cli.credentials import client_id_path, write_private
+from anime_cli.credentials import PRIVACY, client_id_path, write_private
 from anime_cli.login import (
     LoginAttempt,
     account_since,
@@ -238,6 +238,13 @@ def test_login_with_a_browser_on_this_computer(site, browser):
     assert len(site.question["code_challenge"]) == 128
     with open_account() as account:
         assert account.user_name() == "tester"
+
+
+def test_the_privacy_policy_is_named_before_the_page_of_the_login(browser, capsys):
+    log_in()
+
+    said = capsys.readouterr().out
+    assert said.index(PRIVACY) < said.index(login.AUTHORIZE_URL)
 
 
 def test_answer_that_was_not_asked_for_is_ignored(browser):

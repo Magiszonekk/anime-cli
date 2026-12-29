@@ -11,12 +11,16 @@ from platformdirs import user_config_path
 from anime_cli.mal import InvalidClientId, MalError, MyAnimeList
 
 REDIRECT_URL = "http://localhost:8765/callback"
+# The agreement for the API wants users to agree to one before they connect their account.
+PRIVACY = "https://github.com/Magiszonekk/anime-cli/blob/main/PRIVACY.md"
 
 INSTRUCTIONS = f"""\
 This needs a MyAnimeList Client ID. Their rules do not allow sharing one, so you need your own:
   1. Create an application at https://myanimelist.net/apiconfig
   2. Set App Type to "other" and App Redirect URL to {REDIRECT_URL}
   3. Paste its Client ID here.
+With that you agree to the privacy policy of anime-cli:
+  {PRIVACY}
 """
 
 

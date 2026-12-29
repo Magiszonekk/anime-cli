@@ -60,6 +60,10 @@ Umowa API MAL zabrania udostępniania Client ID innym osobom, więc nie może on
 publicznym repo ani w paczce. Program pyta o niego przy pierwszym użyciu i zapisuje go w
 katalogu konfiguracji użytkownika.
 
+Ta sama umowa (punkt 4(f)) wymaga polityki prywatności i zgody na nią przed instalacją albo
+logowaniem. Polityka jest w `PRIVACY.md`, a link do niej w README przy instalacji oraz w programie przy
+Client ID i logowaniu. Zmienia się razem z tym, co program zapisuje albo wysyła.
+
 ### D6. Okładki przez protokół kitty, w innych terminalach bloki
 
 Terminal dostaje obraz raz, pod numerem. Miejsce wskazują zwykłe znaki w kolorze tego numeru
